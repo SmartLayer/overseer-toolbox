@@ -8,7 +8,7 @@ argument-hint: <name, URL, or search terms>
 
 This workflow produces large DOM outputs (1-20MB per page). Spawn a **Sonnet subagent** to execute it so the main conversation context is not consumed. Tell the subagent to use the scripts in `${CLAUDE_PLUGIN_ROOT}/skills/linkedin.com/` — do not paste scripts inline.
 
-Each script runs through `browser-serialiser`, which owns the browser and exposes a policed command surface (the skill drives `nav`/`dump`/`type`/`click` verbs, never a raw socket). The skill is named by a reference relative to `skills/`, without the `.tcl` suffix: `linkedin.com/auth-parse-profile`, `linkedin.com/auth-send-invite`, and so on. See `serialised-browsing` for the surface contract.
+Every request to linkedin.com, guest pages included, runs through `browser-serialiser`, which owns the browser and exposes a policed command surface (the skill drives `nav`/`dump`/`type`/`click` verbs, never a raw socket). Runs are paced: by the serialiser standalone, by the overseer when it takes the run. Curl requests made around the serialiser drew HTTP 429 by the seventh call. The skill is named by a reference relative to `skills/`, without the `.tcl` suffix: `linkedin.com/auth-parse-profile`, `linkedin.com/auth-send-invite`, and so on. See `serialised-browsing` for the surface contract.
 
 ## Prerequisites
 
@@ -27,7 +27,7 @@ browser-serialiser linkedin.com/login          # log in via fastrack if logged o
 browser-serialiser linkedin.com/login --check  # report state only, never click
 ```
 
-`login`, `auth-send-invite`, and `auth-send-message` drive the browser through the serialiser, which owns the browser lifecycle: one browser at a time (flock), a deadman timeout, and a teardown that reaches the browser even after snap detaches it into its own systemd scope.
+The serialiser owns the browser lifecycle: one browser at a time (flock), a deadman timeout, and a teardown that reaches the browser even after snap detaches it into its own systemd scope.
 
 The JSON `status` is one of:
 - `already_logged_in` / `logged_in` — session active
@@ -138,6 +138,8 @@ browser-serialiser linkedin.com/pub-parse-job <job-id-or-url>
 
 `<job-id-or-url>` is a numeric job id, a `/jobs/view/<id>` URL, or any URL carrying `currentJobId=<id>`. The script navigates to the guest job-posting fragment (`jobs-guest/jobs/api/jobPosting/<id>`), whose class names are stable and whose description is the full text — so it does not depend on the logged-in SPA's randomised classes and is not truncated by the "… more" fold. Emits a YAML record: `job_id`, `url` (the human `/jobs/view/` link), `title`, `company` (the display name, which any page owner can set to another firm's name), `company_url` (the `/company/<slug>/` page the posting hangs from, which identifies the publisher), `closed: true` when LinkedIn shows "No longer accepting applications", `location`, `posted`, `salary` (the pay range the poster stated, verbatim, e.g. `$300,000.00/yr - $400,000.00/yr`; absent when none is shown), `seniority`, `employment_type`, `job_function`, `industries`, and the full `description` as a literal block scalar. The record is the envelope's `result`, so a caller saving it to `<id>.yaml` reads that key. Falls back to JobPosting JSON-LD (present on a logged-out full job page) and then to the og:/<title> meta tags when the guest fragment is unavailable.
 
+Read postings only through the serialiser. Each is one run, about 30 s apart standalone and a minute under the overseer, so a few hundred take hours. Before a bulk read, look for postings already collected (a corpus or a staging folder) and read only the ids missing.
+
 ### Search jobs by keyword and location
 
 ```bash
@@ -233,7 +235,7 @@ browser-serialiser linkedin.com/auth-send-invite VANITY_NAME "note" --dry-run
 browser-serialiser linkedin.com/auth-send-message VANITY_NAME "Message text"
 ```
 
-A drafted message to a known connection takes this one call. Under the overseer a queued run waits its turn, about 45 s per LinkedIn job, so let the call wait rather than wrapping it in a short timeout. Each extra dry run or thread read costs a turn of its own. Read the thread afterwards only when `status` is `uncertain`.
+A drafted message to a known connection takes this one call. Under the overseer a queued run waits its turn, about a minute per LinkedIn job, so let the call wait rather than wrapping it in a short timeout. Each extra dry run or thread read costs a turn of its own. Read the thread afterwards only when `status` is `uncertain`.
 
 The person must be a first-degree connection. The skill:
 1. `nav` to the profile page `/in/VANITY_NAME/`, scrapes the compose URL, navigates to it
