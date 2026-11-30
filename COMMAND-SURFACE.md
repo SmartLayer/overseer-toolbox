@@ -8,8 +8,9 @@ anti-ban web behaviour. The harness is `bin/browser-serialiser` (standalone) and
 later, the overseer (delegated); both share `lib/serialiser-harness.tcl`,
 so this contract is identical in both hosts.
 
-This document is the contract a skill author writes against, and the contract the
-remaining skills are reworked onto (Phase 2).
+A skill for a site that needs a real browser is written against this contract. A
+skill for a site that a plain HTTP request serves fetches it directly and does not
+use the serialiser.
 
 ## Skill reference and resolution
 
@@ -196,8 +197,8 @@ private endpoint may be replayed only after a covering page was viewed. The
 harness consults a per-site table (in `serialiser-harness.tcl`,
 `serialiser::ViewBeforeFetch`) keyed by host suffix: each entry pairs an endpoint
 glob with the navigation glob that must have preceded it. An undeclared endpoint,
-or one without its covering `nav`, is refused. New private endpoints are added to
-that table as skills are reworked (Phase 2); the default path for private data is
+or one without its covering `nav`, is refused. A browser skill that needs a new private
+endpoint adds it to that table; the default path for private data is
 `capture`+scroll, where view-before-fetch is intrinsic.
 
 ## Studying a site
