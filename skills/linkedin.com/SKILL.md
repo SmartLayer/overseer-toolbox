@@ -10,8 +10,6 @@ This workflow produces large DOM outputs (1-20MB per page). Spawn a **Sonnet sub
 
 Each script runs through `browser-serialiser`, which owns the browser and exposes a policed command surface (the skill drives `nav`/`dump`/`type`/`click` verbs, never a raw socket). The skill is named by a reference relative to `skills/`, without the `.tcl` suffix: `linkedin.com/auth-parse-profile`, `linkedin.com/auth-send-invite`, and so on. See `serialised-browsing` for the surface contract.
 
-Every request to linkedin.com goes through the serialiser, the signed-out guest pages included. The serialiser spaces requests to keep the IP it runs from under LinkedIn's per-IP limit. A request made around it, such as curl on a guest URL, draws HTTP 429 within a few calls (the seventh, 2026-11-30), and the 429 then holds for every other caller on that IP.
-
 ## Prerequisites
 
 A logged-in LinkedIn session in the user-data-dir that `browser-serialiser` targets. This skill constructs LinkedIn URLs, navigates to them, dumps the rendered DOM, and parses the result.
@@ -139,8 +137,6 @@ browser-serialiser linkedin.com/pub-parse-job <job-id-or-url>
 ```
 
 `<job-id-or-url>` is a numeric job id, a `/jobs/view/<id>` URL, or any URL carrying `currentJobId=<id>`. The script navigates to the guest job-posting fragment (`jobs-guest/jobs/api/jobPosting/<id>`), whose class names are stable and whose description is the full text — so it does not depend on the logged-in SPA's randomised classes and is not truncated by the "… more" fold. Emits a YAML record: `job_id`, `url` (the human `/jobs/view/` link), `title`, `company` (the display name, which any page owner can set to another firm's name), `company_url` (the `/company/<slug>/` page the posting hangs from, which identifies the publisher), `closed: true` when LinkedIn shows "No longer accepting applications", `location`, `posted`, `salary` (the pay range the poster stated, verbatim, e.g. `$300,000.00/yr - $400,000.00/yr`; absent when none is shown), `seniority`, `employment_type`, `job_function`, `industries`, and the full `description` as a literal block scalar. The record is the envelope's `result`, so a caller saving it to `<id>.yaml` reads that key. Falls back to JobPosting JSON-LD (present on a logged-out full job page) and then to the og:/<title> meta tags when the guest fragment is unavailable.
-
-The guest fragment is plain HTML and is still read only through the serialiser (see Execution model). Each posting is one run, about 30 s apart standalone, which is the serialiser's minimum gap between runs (measured over 184 postings, 2026-11-26), and about 45 s under the overseer, so a few hundred postings take hours. Before a bulk read, look for postings already collected (a corpus or a staging folder) and read only the ids missing.
 
 ### Search jobs by keyword and location
 
