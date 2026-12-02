@@ -4,7 +4,7 @@
 # surface.
 #
 # The saved listing is private: it resolves only for the logged-in account that
-# owns it, so this reads it through the authenticated old.reddit.com origin (the
+# owns it, so this reads it through the signed-in www.reddit.com origin (the
 # user's Chromium cookies, carried by the serialiser's session). It follows
 # Reddit's after cursor across pages internally and returns up to --limit items,
 # so the caller asks for a count and never handles a cursor. A saved list
@@ -15,9 +15,9 @@
 
 source [file dirname [info script]]/reddit.tcl
 
-# The harness entry proc. Parses the same arguments as the legacy CLI, drives the
-# policed flow (nav to establish the origin, then `api` per page following the
-# after cursor), renders with the shared print_saved captured into the emit.
+# The harness entry proc: parses the arguments, navigates to the origin, fetches
+# the saved listing with `api` page by page along the after cursor, and renders
+# with the shared print_saved captured into the emit.
 proc serialiser_run {skillArgs} {
     set user ""
     set limit 25
@@ -38,16 +38,16 @@ proc serialiser_run {skillArgs} {
     }
 
     # Settle on the origin so the `api` replay carries the account's cookies.
-    nav "https://old.reddit.com/" --wait 3
+    nav "https://www.reddit.com/" --wait 3
     if {[dict get [state] terminal] ne ""} {
-        emit "reddit: not reachable ([dict get [state] terminal]); log in as u/$user via a Chrome-compatible browser first."
+        emit "reddit: not reachable ([dict get [state] terminal])"
         return
     }
 
     set collected {}
     set after ""
     while {[llength $collected] < $limit} {
-        set url "https://old.reddit.com/user/$user/saved.json?limit=100&raw_json=1"
+        set url "https://www.reddit.com/user/$user/saved.json?limit=100&raw_json=1"
         if {$after ne ""} {
             append url "&after=$after&count=[llength $collected]"
         }

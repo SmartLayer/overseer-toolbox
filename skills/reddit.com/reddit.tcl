@@ -5,13 +5,11 @@
 # The serialiser's --dump render places the JSON endpoint's response inside an
 # HTML <pre>; load strips that wrapper, unescapes entities, and returns the
 # decoded JSON. Reddit's JSON carries original-language text, so this path is
-# immune to the account-locale auto-translation that corrupts the rendered
-# old.reddit HTML.
+# immune to the account-locale auto-translation of rendered pages.
 #
 # Sourced as a module it exposes: reddit::clean, reddit::iso, reddit::render_post,
-# reddit::render_comment, reddit::print_saved, reddit::cmd_thread, reddit::cmd_search,
+# reddit::render_comment, reddit::print_saved, reddit::cmd_thread,
 # reddit::cmd_saved, reddit::load. Run directly it is a CLI:
-#   reddit.tcl search <dump.html> [--limit N]   # parse a search.json Listing
 #   reddit.tcl thread <dump.html> [--limit N]   # parse a comments/<id>.json reply
 #   reddit.tcl saved  <dump.html> [--limit N]   # parse a user/<n>/saved.json Listing
 
@@ -22,11 +20,13 @@ namespace eval reddit {
     # exp_fetcher is a command prefix taking a URL and returning [list ok <dict>] or
     # [list error <msg>] (the serialiser's reddit::sv_fetch_json); empty on the CLI
     # dump path, where there is no live origin to fetch "load more" stubs from, so
-    # stubs are left unexpanded exactly as before. exp_linkid is the post fullname
-    # (t3_<id>) morechildren needs; exp_budget is the remaining number of stub
-    # fetches (the --more cap); exp_dwell is a command run after each fetch to pace.
+    # stubs are left unexpanded. exp_base is the thread's www.reddit.com permalink,
+    # under which a comment's own subtree is read; exp_page is the comment count
+    # asked of each such read; exp_budget is the remaining number of those reads
+    # (the --more cap); exp_dwell is a command run after each read to pace.
     variable exp_fetcher ""
-    variable exp_linkid ""
+    variable exp_base ""
+    variable exp_page 100
     variable exp_budget 0
     variable exp_dwell ""
 }
@@ -48,16 +48,15 @@ proc reddit::load {path} {
         set had_pre 0
     }
     set raw [string trim $raw]
-    # A bare HTML document (no <pre>-wrapped JSON) is a Chromium network-error
-    # page or a login/block interstitial: the fetch failed at the browser, not
-    # at Reddit. Say so plainly. Otherwise a CSS brace in that page leads the
-    # JSON parser into a cryptic error that invites wrong guesses like
-    # "rate limited".
+    # A bare HTML document (no <pre>-wrapped JSON) is a page served in place of
+    # the data: Reddit's 403 "blocked by network security" page, a login wall,
+    # or the browser's own error page. Its text says which, so print the text
+    # rather than letting a CSS brace lead the JSON parser into a cryptic error.
     if {!$had_pre && [string index $raw 0] eq "<"} {
-        set snippet [string trim [regsub -all {\s+} [string range $raw 0 159] " "]]
-        puts stderr "reddit.tcl: $path is an HTML page, not JSON. The browser fetch\
- failed (profile lock, login wall, or Chromium error page); this\
- is not a Reddit rate limit. Starts: $snippet"
+        set said [regsub -all -nocase {<style[^>]*?>.*?</style>} $raw " "]
+        set said [string trim [regsub -all {\s+} [regsub -all {<[^>]*>} $said " "] " "]]
+        puts stderr "reddit.tcl: $path is a page, not JSON. It reads:\
+ [string range $said 0 199]"
         exit 1
     }
     set start [string first "\{" $raw]
@@ -145,7 +144,7 @@ proc reddit::render_post {d} {
         "[reddit::get $d num_comments ?] comments" \
         [reddit::iso [reddit::get $d created_utc]]]
     puts "   [join $meta " | "]"
-    puts "   https://old.reddit.com[reddit::get $d permalink]"
+    puts "   https://www.reddit.com[reddit::get $d permalink]"
     set body [reddit::clean [reddit::get $d selftext] 200]
     if {$body ne ""} {
         puts "   $body"
@@ -162,21 +161,10 @@ proc reddit::render_comment {d} {
         "score [reddit::get $d score ?]" \
         [reddit::iso [reddit::get $d created_utc]]]
     puts "   [join $meta " | "]"
-    puts "   https://old.reddit.com[reddit::get $d permalink]"
+    puts "   https://www.reddit.com[reddit::get $d permalink]"
     set body [reddit::clean [reddit::get $d body] 300]
     if {$body ne ""} {
         puts "   $body"
-    }
-}
-
-proc reddit::cmd_search {data limit} {
-    set children [dict get $data data children]
-    set n 0
-    foreach c $children {
-        if {$n >= $limit} { break }
-        reddit::render_post [dict get $c data]
-        puts ""
-        incr n
     }
 }
 
@@ -235,76 +223,65 @@ proc reddit::walk {children limit counterVar {depth 0}} {
     }
 }
 
-# Expand a single `kind: more` stub via Reddit's morechildren endpoint, then walk
-# the returned comments at the stub's own depth. Silently no-ops on the CLI dump
-# path (no fetcher) or once the --more budget is spent, so a static parse and an
-# over-deep thread both degrade to the old first-page behaviour rather than fail.
+# Expand a single `kind: more` stub, then walk what it hid at the stub's own
+# depth. Reddit's morechildren endpoint answers this browser with a 403 block
+# page, so the hidden comments are read the way a thread is: a comment's own
+# address under the thread permalink returns that comment with its replies.
+# A stub under comment X hides some of X's replies ("continue this thread"
+# hides all of them, with an empty id list), so one read of X recovers them.
+# A stub under the post hides top-level comments, read one apiece. Silently
+# no-ops on the CLI dump path (no fetcher) or once the --more budget is spent,
+# so a static parse and an over-deep thread both degrade to the first page.
 proc reddit::expand_more {stub limit counterVar depth} {
     upvar 1 $counterVar counter
     variable exp_fetcher
-    variable exp_linkid
     variable exp_budget
-    variable exp_dwell
     if {$exp_fetcher eq "" || $exp_budget <= 0} { return }
     set d [dict get $stub data]
     set ids [reddit::get $d children]
-    if {[llength $ids] == 0} { return }
-    incr exp_budget -1
-    set csv [join $ids ","]
-    set url "https://old.reddit.com/api/morechildren.json?api_type=json&link_id=$exp_linkid&children=$csv&limit_children=false"
-    set res [{*}$exp_fetcher $url]
-    if {$exp_dwell ne ""} { {*}$exp_dwell }  ;# pace after the fetch
-    if {[lindex $res 0] ne "ok"} { return }
-    set data [lindex $res 1]
-    # api_type=json wraps the flat result as json.data.things.
-    if {![catch {dict get $data json data things} things]} {
-        set assembled [reddit::assemble_more $things [reddit::get $d parent_id]]
-        reddit::walk $assembled $limit counter $depth
-    }
-}
-
-# morechildren returns a FLAT list of things (each t1 carrying parent_id, replies
-# not nested), interleaved with any deeper `more` stubs. Rebuild the native Reddit
-# Listing shape (nested {kind t1 data {... replies {Listing}}}) rooted at
-# rootParent (the originating stub's parent_id) so the shared walk consumes it
-# transparently and a nested `more` recurses through expand_more again.
-proc reddit::assemble_more {things rootParent} {
-    array set kids {}
-    array set body {}
-    foreach t $things {
-        set k [reddit::get $t kind]
-        set td [reddit::get $t data]
-        if {$k eq "t1"} {
-            set name [reddit::get $td name]
-        } elseif {$k eq "more"} {
-            set name "more_[reddit::get $td id]"  ;# a leaf: nothing nests under it
-        } else {
-            continue
-        }
-        lappend kids([reddit::get $td parent_id]) $name
-        set body($name) $t
-    }
-    return [reddit::assemble_children $rootParent kids body]
-}
-
-proc reddit::assemble_children {parent kidsVar bodyVar} {
-    upvar 1 $kidsVar kids
-    upvar 1 $bodyVar body
-    set out {}
-    if {![info exists kids($parent)]} { return $out }
-    foreach name $kids($parent) {
-        set t $body($name)
-        if {[reddit::get $t kind] eq "t1"} {
-            set nested [reddit::assemble_children $name kids body]
-            if {[llength $nested] > 0} {
-                dict set t data replies [dict create kind Listing data [dict create children $nested]]
-            } else {
-                dict set t data replies ""
+    set parent [reddit::get $d parent_id]
+    if {[string match t1_* $parent]} {
+        set x [reddit::read_comment [string range $parent 3 end]]
+        if {$x eq ""} { return }
+        set replies [reddit::get [dict get $x data] replies]
+        if {![reddit::IsListingDict $replies]} { return }
+        set hidden {}
+        foreach c [dict get $replies data children] {
+            if {[llength $ids] == 0 || [reddit::get [reddit::get $c data] id] in $ids} {
+                lappend hidden $c
             }
         }
-        lappend out $t
+        reddit::walk $hidden $limit counter $depth
+        return
     }
-    return $out
+    foreach id $ids {
+        if {$exp_budget <= 0 || $counter >= $limit} { return }
+        set c [reddit::read_comment $id]
+        if {$c ne ""} { reddit::walk [list $c] $limit counter $depth }
+    }
+}
+
+# Read one comment with its replies from its own address under the thread,
+# spending one unit of the --more budget. Returns the comment's {kind t1 data
+# ...} thing, or "" when the read failed or carried no such comment.
+proc reddit::read_comment {id} {
+    variable exp_fetcher
+    variable exp_base
+    variable exp_page
+    variable exp_budget
+    variable exp_dwell
+    incr exp_budget -1
+    set res [{*}$exp_fetcher "$exp_base$id.json?limit=$exp_page&sort=top"]
+    if {$exp_dwell ne ""} { {*}$exp_dwell }
+    if {[lindex $res 0] ne "ok"} {
+        set exp_budget 0  ;# a failed read ends the expansion rather than asking again
+        return ""
+    }
+    if {[catch {dict get [lindex [lindex $res 1] 1] data children} children]} { return "" }
+    foreach c $children {
+        if {[reddit::get $c kind] eq "t1"} { return $c }
+    }
+    return ""
 }
 
 # True when v is a dict shaped like a Reddit Listing (has data.children).
@@ -324,24 +301,27 @@ proc reddit::IsDict {v} {
 }
 
 # Print a post and its comment tree. With a fetcher (the serialiser path), "load
-# more" stubs are expanded up to $more times via morechildren; without one (the
-# CLI dump path), $more is ignored and only the first .json page is shown.
-proc reddit::cmd_thread {data limit {fetcher ""} {more 0} {dwellCmd ""}} {
+# more" stubs are expanded with up to $more extra reads of $page comments each;
+# without one (the CLI dump path), $more is ignored and only the first .json
+# page is shown.
+proc reddit::cmd_thread {data limit {fetcher ""} {more 0} {dwellCmd ""} {page 100}} {
     variable exp_fetcher
-    variable exp_linkid
+    variable exp_base
+    variable exp_page
     variable exp_budget
     variable exp_dwell
     set post [dict get [lindex [dict get [lindex $data 0] data children] 0] data]
     puts "# [reddit::clean [reddit::get $post title]]"
     puts "r/[reddit::get $post subreddit] | u/[reddit::get $post author] | score [reddit::get $post score ?] | [reddit::get $post num_comments ?] comments | [reddit::iso [reddit::get $post created_utc]]"
-    puts "https://old.reddit.com[reddit::get $post permalink]"
+    puts "https://www.reddit.com[reddit::get $post permalink]"
     set selftext [reddit::clean [reddit::get $post selftext]]
     if {$selftext ne ""} {
         puts "\n$selftext\n"
     }
     puts "--- comments ---"
     set exp_fetcher $fetcher
-    set exp_linkid [reddit::get $post name]
+    set exp_base "https://www.reddit.com[string trimright [reddit::get $post permalink] /]/"
+    set exp_page $page
     set exp_budget $more
     set exp_dwell $dwellCmd
     set counter 0
@@ -350,21 +330,16 @@ proc reddit::cmd_thread {data limit {fetcher ""} {more 0} {dwellCmd ""}} {
 }
 
 # ---------------------------------------------------------------------------
-# Serialiser-path shared helper. The driver scripts (reddit-discussions.tcl,
+# Serialiser-path shared helpers. The driver scripts (reddit-discussions.tcl,
 # reddit-saved.tcl) run inside the policed safe interp and reach Reddit's .json
 # endpoints through the `api` verb, which replays a same-origin fetch from the
-# already-navigated old.reddit.com page (cookies + locale apply) and lets the
-# harness classify 429/login walls. This helper splits an absolute old.reddit
-# URL into the same-origin path + query the `api` verb expects, invokes it, and
-# returns [list ok <dict>] or [list error <msg>] in the same shape the legacy
-# in-page fetch_json used, so each driver's listing/paging flow is unchanged.
-# Lives here, not in each driver, to keep the fetch logic single-sourced.
-# Capture everything the byte-identical render/print procs `puts` to stdout while
-# $body runs, returning the captured text. A `puts stderr ...` (diagnostics) is
-# passed through to stderr untouched; only default-channel and
-# explicit-stdout writes are buffered. This lets the drivers reuse the legacy
-# printers (reddit::render_post, reddit::cmd_thread, reddit::print_saved) verbatim
-# under the serialiser, where the run's one output is the emitted string.
+# already-navigated www.reddit.com page, so the signed-in session's cookies go
+# with it (Reddit refuses a thread's .json to a request without them).
+#
+# Capture what the render/print procs `puts` to stdout while $body runs, returning
+# the captured text, since the run's one output under the serialiser is the
+# emitted string. `puts stderr ...` passes through untouched; only
+# default-channel and explicit-stdout writes are buffered.
 proc reddit::sv_capture {bodyVar script} {
     upvar 1 $bodyVar captured
     set captured ""
@@ -404,10 +379,12 @@ proc reddit::sv_capture {bodyVar script} {
     return -options $options $result
 }
 
+# Fetch an absolute www.reddit.com .json URL through the `api` verb, returning
+# [list ok <dict>] or [list error <msg>]. Same-origin split: drop the
+# scheme://host, keep /path, hand ?query to --params (the harness re-appends
+# it). The Accept header keeps Reddit on the JSON representation; the harness
+# adds X-CSRFToken/X-Requested-With itself.
 proc reddit::sv_fetch_json {url} {
-    # Same-origin split: drop the scheme://host, keep /path, hand ?query to
-    # --params (the harness re-appends it). The Accept header keeps Reddit on the
-    # JSON representation; the harness adds X-CSRFToken/X-Requested-With itself.
     if {![regexp {^[a-z]+://[^/]+(/[^?]*)(?:\?(.*))?$} $url -> path query]} {
         return [list error "could not split URL into path+query: $url"]
     }
@@ -434,17 +411,16 @@ proc reddit::main {argv} {
         }
     }
     if {[llength $positional] < 2} {
-        puts stderr "usage: reddit.tcl {search|thread|saved} <dump> \[--limit N\]"
+        puts stderr "usage: reddit.tcl {thread|saved} <dump> \[--limit N\]"
         exit 2
     }
     lassign $positional mode dump
-    if {$mode ni {search thread saved}} {
-        puts stderr "reddit.tcl: mode must be one of search, thread, saved"
+    if {$mode ni {thread saved}} {
+        puts stderr "reddit.tcl: mode must be one of thread, saved"
         exit 2
     }
     set data [reddit::load $dump]
     switch -- $mode {
-        search { reddit::cmd_search $data $limit }
         saved  { reddit::cmd_saved $data $limit }
         thread { reddit::cmd_thread $data $limit }
     }

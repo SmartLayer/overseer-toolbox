@@ -5,10 +5,11 @@
 #
 # A Reddit search hit is always a post (submission); its comments/<id>.json
 # endpoint returns the post and its comment tree together, so one fetch per hit
-# yields the whole discussion. This searches (or lists a subreddit), then fetches
-# each result's discussion via the `api` verb inside the authenticated
-# old.reddit.com origin (same-origin replay, so cookies and the configured locale
-# apply), and emits the rendered discussions.
+# yields the whole discussion. Reddit answers its listing .json endpoints
+# (search, a subreddit's hot/new/top) with a 403 block page, so the posts are
+# read off Reddit's own search or subreddit page, scrolled until it holds
+# enough; each post's discussion is then fetched as .json through the `api` verb
+# on the signed-in www.reddit.com origin, and the rendered discussions emitted.
 #
 # Invoked by reference through browser-serialiser:
 #   browser-serialiser reddit.com/reddit-discussions \
@@ -20,10 +21,10 @@
 #   browser-serialiser reddit.com/reddit-discussions \
 #       --url POST_URL [--comments 15] [--more 3] [--page 100]
 #
-# --more caps how many "load more comments" stubs are expanded per discussion via
-# Reddit's morechildren endpoint (0 leaves the first .json page unexpanded).
-# --page is the initial .json page size (comments fetched before any expansion),
-# decoupled from --comments, which caps how many are finally emitted.
+# --more caps the extra reads spent per discussion on "load more comments" stubs
+# (0 leaves the first .json page unexpanded). --page is the comment count asked
+# of each .json read, the first included, decoupled from --comments, which caps
+# how many are finally emitted.
 
 source [file dirname [info script]]/reddit.tcl
 
@@ -44,24 +45,53 @@ proc quote_plus {s} {
     return $out
 }
 
-proc build_listing_url {query subreddit sort time limit} {
+# The page that lists the posts: Reddit's search results, within a subreddit
+# when one is given, or the subreddit's own listing when there is no query.
+proc listing_page_url {query subreddit sort time} {
+    set base "https://www.reddit.com"
+    if {$subreddit ne ""} { append base "/r/$subreddit" }
     if {$query ne ""} {
-        set q [quote_plus $query]
-        if {$subreddit ne ""} {
-            return "https://old.reddit.com/r/$subreddit/search.json?q=$q&restrict_sr=on&sort=$sort&t=$time&limit=$limit"
-        }
-        return "https://old.reddit.com/search.json?q=$q&sort=$sort&t=$time&limit=$limit"
+        return "$base/search/?q=[quote_plus $query]&type=posts&sort=$sort&t=$time"
     }
-    # No query: subreddit listing.
     if {$sort ni {hot new top rising}} {
         set sort "hot"
     }
-    return "https://old.reddit.com/r/$subreddit/$sort.json?limit=$limit&t=$time"
+    return "$base/$sort/?t=$time"
 }
 
-# The harness entry proc. Parses the same arguments as the legacy CLI, drives the
-# policed flow (nav to establish the origin, then `api` per fetch), renders with
-# the shared printers captured into the emitted string.
+# The posts the listing page shows, in page order, one permalink each
+# (/r/SUB/comments/ID/slug/). A subreddit page carries them as <shreddit-post
+# permalink>, a search page as links inside its post results.
+set ::listing_js {(() => {
+    const seen = new Set(), out = [];
+    const els = document.querySelectorAll('shreddit-post[permalink], search-telemetry-tracker[data-testid="search-sdui-post"] a[href*="/comments/"]');
+    for (const el of els) {
+        const m = (el.getAttribute('permalink') || el.getAttribute('href') || '').match(/\/r\/[^\/]+\/comments\/([a-z0-9]+)(\/[^\/?#]*)?/i);
+        if (m && !seen.has(m[1])) { seen.add(m[1]); out.push(m[0].replace(/\/?$/, '/')); }
+    }
+    return out.join('\n');
+})()}
+
+# Read the listing page's permalinks, scrolling for more until it holds $limit
+# or a scroll brings nothing new. A scroll that does not end the loop adds at
+# least one post, so $limit scrolls always suffice.
+proc listing_permalinks {limit} {
+    set links [lsearch -all -inline -not -exact [split [eval $::listing_js] \n] ""]
+    set scrolls 0
+    while {[llength $links] < $limit && $scrolls < $limit} {
+        eval {window.scrollTo(0, document.body.scrollHeight)}
+        dwell 3
+        set more [lsearch -all -inline -not -exact [split [eval $::listing_js] \n] ""]
+        if {[llength $more] <= [llength $links]} { break }
+        set links $more
+        incr scrolls
+    }
+    return [lrange $links 0 [expr {$limit-1}]]
+}
+
+# The harness entry proc: parses the arguments, reads the listing page (or takes
+# --url), fetches each discussion with `api`, and renders with the shared
+# printers captured into the emitted string.
 proc serialiser_run {skillArgs} {
     set query ""
     set subreddit ""
@@ -95,43 +125,38 @@ proc serialiser_run {skillArgs} {
         return
     }
 
-    # Settle on the origin so the `api` replay carries cookies and locale.
-    nav "https://old.reddit.com/" --wait 3
-    if {[dict get [state] terminal] ne ""} {
-        emit "reddit: not reachable ([dict get [state] terminal]); log in via a Chrome-compatible browser first."
-        return
-    }
-
+    # The page navigated to is also the origin the `api` replay runs from, so
+    # every .json read carries the signed-in session's cookies.
     set posts {}
     if {$url ne ""} {
-        # Direct read of one known thread: no listing fetch, just derive the
-        # permalink the discussion loop reads. Accept a full URL or a bare path,
-        # with or without a trailing .json.
+        # Direct read of one known thread: no listing, just the permalink the
+        # discussion loop reads. Accept a full URL on any reddit host or a bare
+        # path, with or without a trailing .json.
+        nav "https://www.reddit.com/" --wait 3
+        if {[dict get [state] terminal] ne ""} {
+            emit "reddit: not reachable ([dict get [state] terminal])"
+            return
+        }
         regexp {^[a-z]+://[^/]+(/.*)$} $url -> path
         if {![info exists path]} { set path $url }
         set path [regsub {\.json.*$} $path ""]
-        lappend posts [dict create permalink [string trimright $path "/"]]
+        lappend posts [dict create permalink "[string trimright $path /]/"]
     } else {
-        set listing [reddit::sv_fetch_json [build_listing_url $query $subreddit $sort $time $limit]]
-        if {[lindex $listing 0] eq "error"} {
-            emit "listing fetch failed: [lindex $listing 1]"
+        set page_url [listing_page_url $query $subreddit $sort $time]
+        nav $page_url --wait 4
+        if {[dict get [state] terminal] ne ""} {
+            emit "reddit: not reachable ([dict get [state] terminal])"
             return
         }
-        set listing_data [lindex $listing 1]
-        set children {}
-        if {[dict exists $listing_data data children]} {
-            set children [dict get $listing_data data children]
+        foreach permalink [listing_permalinks $limit] {
+            lappend posts [dict create permalink $permalink]
         }
-        foreach c $children {
-            if {[reddit::get $c kind] eq "t3"} {
-                lappend posts [dict get $c data]
-            }
+        if {[llength $posts] == 0} {
+            # Name what the page was, so an empty search is told apart from a
+            # page that is not a listing at all.
+            emit "No posts on $page_url (page title: [eval {document.title}])"
+            return
         }
-        set posts [lrange $posts 0 [expr {$limit-1}]]
-    }
-    if {[llength $posts] == 0} {
-        emit "No posts matched."
-        return
     }
 
     reddit::sv_capture rendered {
@@ -144,15 +169,15 @@ proc serialiser_run {skillArgs} {
         foreach p $posts {
             incr i
             set permalink [reddit::get $p permalink]
-            set url "https://old.reddit.com$permalink.json?limit=$page&sort=top"
+            set url "https://www.reddit.com$permalink.json?limit=$page&sort=top"
             set res [reddit::sv_fetch_json $url]
             puts "\n===== DISCUSSION $i/$total ====="
             if {[lindex $res 0] eq "error"} {
                 puts "(comments fetch failed for $permalink: [lindex $res 1])"
-                puts "# [reddit::clean [reddit::get $p title]]"
+                if {[dict get [state] terminal] ne ""} { break }  ;# the site refused: stop asking
                 continue
             }
-            reddit::cmd_thread [lindex $res 1] $comments reddit::sv_fetch_json $more {dwell 1}
+            reddit::cmd_thread [lindex $res 1] $comments reddit::sv_fetch_json $more {dwell 1} $page
             dwell 1  ;# pace requests
         }
     }
