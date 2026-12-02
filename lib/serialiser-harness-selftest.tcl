@@ -195,7 +195,7 @@ foreach {name body} {
             emit "no-error"
         }
     }
-    api-refused {
+    api-wall {
         # A covered api fetch the site refuses; the skill keeps what it caught.
         proc serialiser_run {skillArgs} {
             nav "https://old.reddit.com/" --wait 0
@@ -367,12 +367,12 @@ if {[string first argv=https://example.org/q $logged] < 0} {
 }
 puts "PASS a secret-args skill logs its argument count, not its arguments"
 
-# --- a 401/403 stops the run as `refused`, not as a sign-out, and the page's
-# --- words reach both the skill's catch and the run's outcome (a Reddit block
-# --- page was once reported as "log in", and a sign-in did not clear it).
+# --- a 403 stops the run as `refused`, not as a sign-out, since a block page
+# --- answers 403 too and no sign-in clears it; the page's words reach both the
+# --- skill's catch and the run's outcome.
 set fakecdp::FetchReply [json::write object status 403 body [json::write string \
     {<body class=theme-beta><div><style>.theme-light{--rem:1rem}</style><p>You've been blocked by network security.</p><p>If you think you've been blocked by mistake, file a ticket below.</p></div></body>}]]
-set r [runprobe api-refused {} {}]
+set r [runprobe api-wall {} {}]
 set said "HTTP 403 on /r/x/search.json: You've been blocked by network security. If you think you've been blocked by mistake, file a ticket below."
 if {[dict get $r ok] || [dict get $r code] ne {SERIALISER_TERMINAL refused}} {
     fail "a 403 should end the run terminal refused: $r"
@@ -383,7 +383,15 @@ if {[dict get $r emitted] ne "refused | serialiser: refused, $said"} {
 if {[dict get $r out] ne "serialiser: terminal refused ($said)"} {
     fail "the run outcome lost the page's words: [dict get $r out]"
 }
-puts "PASS a 401/403 stops the run as refused, carrying the page's words"
+puts "PASS a 403 stops the run as refused, carrying the page's words"
+
+# --- a 401 is the site saying the request carried no sign-in: `logged-out`.
+set fakecdp::FetchReply [json::write object status 401 body [json::write string {}]]
+set r [runprobe api-wall {} {}]
+if {[dict get $r ok] || [dict get $r code] ne {SERIALISER_TERMINAL logged-out}} {
+    fail "a 401 should end the run terminal logged-out: $r"
+}
+puts "PASS a 401 stops the run as logged-out"
 set fakecdp::FetchReply {}
 
 file delete -force $skillDir

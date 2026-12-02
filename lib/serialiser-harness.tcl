@@ -16,7 +16,7 @@
 #   Plane 2 (web behaviour): the harness paces and jitters the wire-touching
 #       verbs, enforces view-before-fetch for declared private endpoints, bounds
 #       response/paging size, stops the run on a 429 past its backoff, a
-#       login/checkpoint redirect, or a 401/403, as terminal states the skill
+#       login/checkpoint redirect, a 401 or a 403, as terminal states the skill
 #       reads through `state` but cannot retry past,
 #       and, when the hosting runner grants a lease site, confines every
 #       landing and api site to it (terminal `off-site` on a breach).
@@ -861,7 +861,7 @@ proc serialiser::CheckViewBeforeFetch {site path} {
 }
 
 # Replay a same-origin fetch from the page context, with pacing, size bound, a
-# capped 429 backoff, and a stop on 401/403. $path is a same-origin path (the
+# capped 429 backoff, and a stop on 401 or 403. $path is a same-origin path (the
 # page's cookies/CSRF authenticate it); $params is the query string after '?';
 # $headers is a flat {name value ...} list folded into the request. Returns the
 # raw response body string. Raises (terminal) on a wall.
@@ -910,11 +910,18 @@ proc serialiser::FetchPaced {path params headers} {
             set delay [expr {min($delay * 2, $BackoffCapMs)}]
             continue
         }
-        if {$status == 401 || $status == 403} {
-            # The status does not say why: a session the site no longer accepts,
-            # a block on this browser, and an endpoint this account may not read
-            # all answer 401/403. The run stops, since a refused fetch repeated is
-            # how an account gets banned, and the page's own words travel with the
+        if {$status == 401} {
+            # 401 Unauthorized: the site says the request carried no sign-in it
+            # accepts.
+            dict set Run terminal logged-out
+            serialiser::Log terminal "state=logged-out path=[serialiser::LogUrl $path] http=401"
+            error "serialiser: logged-out (HTTP 401 on $path)"
+        }
+        if {$status == 403} {
+            # A 403 does not say why: a session the site no longer accepts, a
+            # block on this browser, and an endpoint this account may not read
+            # all answer it. The run stops, since a refused fetch repeated is how
+            # an account gets banned, and the page's own words travel with the
             # stop for whoever knows the site.
             set said [serialiser::PageText $body 240]
             dict set Run terminal refused
@@ -930,12 +937,10 @@ proc serialiser::FetchPaced {path params headers} {
     }
 }
 
-# The words a person would read on a response page, cut at $max characters:
-# script and style dropped, tags removed, the common entities decoded,
-# whitespace collapsed. A JSON or plain-text body passes through but for the
-# whitespace and the cut. The non-greedy first quantifier keeps each script or
-# style match to its own element (Tcl takes a regex's greediness from its first
-# quantifier).
+# The words a person would read on a response page, cut at $max characters. A
+# JSON or plain-text body passes through but for the whitespace and the cut. The
+# non-greedy first quantifier keeps each script or style match to its own
+# element (Tcl takes a regex's greediness from its first quantifier).
 proc serialiser::PageText {body max} {
     regsub -all -nocase {<script[^>]*?>.*?</script>} $body " " t
     regsub -all -nocase {<style[^>]*?>.*?</style>} $t " " t

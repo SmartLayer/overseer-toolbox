@@ -81,7 +81,7 @@ whole file on the first one it meets.
   verbs.
 - **Plane 2, web behaviour.** The harness owns pacing and jitter on the
   wire-touching verbs, enforces view-before-fetch for declared private
-  endpoints, bounds response and paging size, and stops the run on a refusal
+  endpoints, bounds response and paging size, and stops the run at a wall
   (see Wall handling), as a terminal state the skill reads via `state` but
   cannot retry past.
 
@@ -102,7 +102,7 @@ with `dwell` instead.
 | `nav` | `nav <url> ?--wait seconds? ?--expect-login?` | landing URL | Navigate and settle. Paced. Records the landing for view-before-fetch; classifies a login/checkpoint redirect into a terminal state. `--expect-login` suppresses that classification for this one navigation, for a login skill that deliberately lands on the sign-in page (its title/URL would otherwise read as a logged-out wall); later navigations are still classified, so a failed login bouncing back to sign-in still walls. |
 | `dump` | `dump` | outerHTML string | The current page's rendered DOM. |
 | `eval` | `eval <jsExpr>` | JS value | `Runtime.evaluate` in the page (returnByValue, awaitPromise). General by design: it runs in the page, not the host; any fetch the JS triggers is policed on the wire. Raises `JS exception: ...` on a page-side error. |
-| `api` | `api <path> ?--params str? ?--site host? ?--headers {k v ...}?` | raw body string | A **declared** private fetch replayed from the page context (cookies + CSRF included). Allowed only when the last `nav` covered a page matching the site's view-before-fetch entry. Paced, size-bounded; a 429 backs off (capped) then goes terminal `rate-limited`; a 401/403 goes terminal `refused`, and the error it raises carries the status, the path and the start of the page's text. |
+| `api` | `api <path> ?--params str? ?--site host? ?--headers {k v ...}?` | raw body string | A **declared** private fetch replayed from the page context (cookies + CSRF included). Allowed only when the last `nav` covered a page matching the site's view-before-fetch entry. Paced, size-bounded; a 429 backs off (capped) then goes terminal `rate-limited`; a 401 goes terminal `logged-out`; a 403 goes terminal `refused`, and the error it raises carries the status, the path and the start of the page's text. |
 | `capture` | `capture <navUrl> ?--seconds N? ?--match glob?` | list of `{url status body}` | The **primary** private-data path: navigate (paced), let the page issue its own API calls, harvest matching response bodies from the CDP network cache. View-before-fetch is intrinsic. |
 | `harvest` | `harvest ?--match glob?` | list of `{url status body}` | Collect matching bodies already buffered by a prior `capture`, without navigating again. |
 | `veto` | `veto <urlGlob>` | live veto list | Declare a URL the harness must refuse if the page tries to fetch it (a mutation guard, e.g. mark-as-seen). |
@@ -130,19 +130,23 @@ act, `dwell` while the page fetches, then `harvest` the matches.
 
 ## Wall handling
 
-A refusal ends the run, because a refused request repeated is how an account
-gets banned; a 429 is first retried with backoff. The terminal state names a
-cause only where the site named one:
+A wall ends the run, because repeating a request a site has refused is how an
+account gets banned. Only a 429 is retried, with backoff, before the run ends.
+`logged-out` and `checkpoint` name a cause, so the harness uses them only where
+the site gave that cause, by a redirect or a 401; a 403 gives none and ends as
+`refused`:
 
 - **429** on an `api` fetch → exponential backoff (from 4s, doubling, capped at
   60s, up to 4 tries) → terminal `rate-limited`.
-- A redirect to a **login or checkpoint** page on `nav`/`capture` → terminal
-  `logged-out` / `checkpoint`.
-- **401/403** on `api` → terminal `refused`. The status alone does not say why:
-  a session the site no longer accepts, a block on this browser, and an endpoint
+- A redirect to a **login** page on `nav`/`capture`, or a **401** on `api` →
+  terminal `logged-out`.
+- A redirect to a **checkpoint** page on `nav`/`capture` → terminal
+  `checkpoint`.
+- **403** on `api` → terminal `refused`. The status alone does not say why: a
+  session the site no longer accepts, a block on this browser, and an endpoint
   this account may not read all answer this way. The stop carries the page's own
-  words, in the error `api` raises to the skill and in the run's outcome, so a
-  reader who knows the site can tell which cause it was.
+  words, in the error `api` raises to the skill and in the message the run ends
+  with, so a reader who knows the site can tell which cause it was.
 
 On a terminal state the run ends and the skill's `state` shows the reason.
 `browser-serialiser` exits 77 on `logged-out` or `checkpoint`, so a caller can
