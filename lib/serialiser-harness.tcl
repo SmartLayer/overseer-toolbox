@@ -15,8 +15,9 @@
 #       harness verb definitions, but nothing else on the filesystem is reachable.
 #   Plane 2 (web behaviour): the harness paces and jitters the wire-touching
 #       verbs, enforces view-before-fetch for declared private endpoints, bounds
-#       response/paging size, classifies 429 / login-wall outcomes into
-#       terminal states the skill reads through `state` but cannot retry past,
+#       response/paging size, stops the run on a 429 past its backoff, a
+#       login/checkpoint redirect, or a 401/403, as terminal states the skill
+#       reads through `state` but cannot retry past,
 #       and, when the hosting runner grants a lease site, confines every
 #       landing and api site to it (terminal `off-site` on a breach).
 #
@@ -254,6 +255,7 @@ proc serialiser::run {skillPath cdp skillArgs {site ""}} {
         lastNavUrl "" \
         pages 0 \
         terminal "" \
+        terminalDetail "" \
         emitted "" \
         emittedSet 0 \
         log {}]
@@ -338,8 +340,9 @@ proc serialiser::run {skillPath cdp skillArgs {site ""}} {
 
     if {[dict get $Run terminal] ne ""} {
         # A wall was hit; surface it as the run outcome.
+        set detail [dict get $Run terminalDetail]
         return -code error -errorcode [list SERIALISER_TERMINAL [dict get $Run terminal]] \
-            "serialiser: terminal [dict get $Run terminal]"
+            "serialiser: terminal [dict get $Run terminal][expr {$detail ne "" ? " ($detail)" : ""}]"
     }
     return [dict get $Run emitted]
 }
@@ -636,7 +639,7 @@ proc serialiser::Verb_key {keyname} {
 }
 
 # state  -- the harness's view of the run for the skill: a dict with
-#   terminal  (""|rate-limited|logged-out|checkpoint|off-site)  the wall classification
+#   terminal  (""|rate-limited|logged-out|checkpoint|refused|off-site)  why the run stopped
 #   lastNav   the last navigated landing URL
 #   pages     the count of api/capture pages fetched so far
 # The skill reads `terminal` to stop gracefully; it never chooses to retry a
@@ -857,8 +860,8 @@ proc serialiser::CheckViewBeforeFetch {site path} {
     error "serialiser: api endpoint '$path' is not declared for site '$site'"
 }
 
-# Replay a same-origin fetch from the page context, with pacing, size bound, and
-# 429/login classification + capped backoff. $path is a same-origin path (the
+# Replay a same-origin fetch from the page context, with pacing, size bound, a
+# capped 429 backoff, and a stop on 401/403. $path is a same-origin path (the
 # page's cookies/CSRF authenticate it); $params is the query string after '?';
 # $headers is a flat {name value ...} list folded into the request. Returns the
 # raw response body string. Raises (terminal) on a wall.
@@ -893,7 +896,7 @@ proc serialiser::FetchPaced {path params headers} {
         if {$status >= 200 && $status < 300} {
             puts stderr "  \[api\] $status $path hdrs=\[[join $hnames { }]\]"
         } else {
-            puts stderr "  \[api\] $status $path hdrs=\[[join $hnames { }]\] body=[string range $body 0 200]"
+            puts stderr "  \[api\] $status $path hdrs=\[[join $hnames { }]\] body=[serialiser::PageText $body 200]"
         }
         if {$status == 429} {
             incr try
@@ -908,10 +911,16 @@ proc serialiser::FetchPaced {path params headers} {
             continue
         }
         if {$status == 401 || $status == 403} {
-            # A private fetch rejected as unauthenticated -> treat as logged out.
-            dict set Run terminal logged-out
-            serialiser::Log terminal "state=logged-out path=[serialiser::LogUrl $path] http=$status"
-            error "serialiser: logged-out (HTTP $status on $path)"
+            # The status does not say why: a session the site no longer accepts,
+            # a block on this browser, and an endpoint this account may not read
+            # all answer 401/403. The run stops, since a refused fetch repeated is
+            # how an account gets banned, and the page's own words travel with the
+            # stop for whoever knows the site.
+            set said [serialiser::PageText $body 240]
+            dict set Run terminal refused
+            dict set Run terminalDetail "HTTP $status on $path[expr {$said ne "" ? ": $said" : ""}]"
+            serialiser::Log terminal "state=refused path=[serialiser::LogUrl $path] http=$status"
+            error "serialiser: refused, [dict get $Run terminalDetail]"
         }
         if {[string length $body] > $MaxBodyBytes} {
             error "serialiser: api response from '$path' exceeds size bound ($MaxBodyBytes bytes)"
@@ -919,6 +928,21 @@ proc serialiser::FetchPaced {path params headers} {
         dict incr Run pages
         return $body
     }
+}
+
+# The words a person would read on a response page, cut at $max characters:
+# script and style dropped, tags removed, the common entities decoded,
+# whitespace collapsed. A JSON or plain-text body passes through but for the
+# whitespace and the cut. The non-greedy first quantifier keeps each script or
+# style match to its own element (Tcl takes a regex's greediness from its first
+# quantifier).
+proc serialiser::PageText {body max} {
+    regsub -all -nocase {<script[^>]*?>.*?</script>} $body " " t
+    regsub -all -nocase {<style[^>]*?>.*?</style>} $t " " t
+    regsub -all {<[^>]*>} $t " " t
+    set t [string map {&amp; & &lt; < &gt; > &quot; \" &#39; ' &#x27; ' &nbsp; " "} $t]
+    regsub -all {\s+} $t " " t
+    return [string range [string trim $t] 0 [expr {$max - 1}]]
 }
 
 # Do one in-page fetch of a same-origin path, returning the body and writing the

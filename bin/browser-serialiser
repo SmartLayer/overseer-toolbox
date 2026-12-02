@@ -872,7 +872,7 @@ proc run_standalone {skillRef skillArgs} {
                 }
                 set rc 77
             } else {
-                puts stderr "browser-serialiser: terminal $wall"
+                puts stderr "browser-serialiser: [regsub {^serialiser: } $err {}]"
                 set rc 66
             }
         } elseif {[lindex $code 0] eq "SERIALISER_LOCK"} {

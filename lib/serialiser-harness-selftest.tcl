@@ -64,6 +64,7 @@ namespace eval fakecdp {
     variable Redirects {}
     variable Arriving {}
     variable Parked {}
+    variable FetchReply {}
 }
 proc fakecdp::reset {redirects {arriving {}}} {
     variable Url
@@ -97,6 +98,7 @@ proc fakecdp {method args} {
             set js [lindex $args 0]
             if {$js eq {window.location.href}} { return $Url }
             if {$js eq {document.title}} { return "A quiet page" }
+            if {[string first "fetch(" $js] >= 0} { return $::fakecdp::FetchReply }
             return ""
         }
         drainEvents { lappend Parked {*}$Arriving; set Arriving {}; return {} }
@@ -188,6 +190,17 @@ foreach {name body} {
             nav $cover --wait 0
             if {[catch {api "/api/v1/feed/user/1/" --site $site}]} {
                 emit "caught [dict get [state] terminal]"
+                return
+            }
+            emit "no-error"
+        }
+    }
+    api-refused {
+        # A covered api fetch the site refuses; the skill keeps what it caught.
+        proc serialiser_run {skillArgs} {
+            nav "https://old.reddit.com/" --wait 0
+            if {[catch {api "/r/x/search.json"} msg]} {
+                emit "[dict get [state] terminal] | $msg"
                 return
             }
             emit "no-error"
@@ -353,6 +366,25 @@ if {[string first argv=https://example.org/q $logged] < 0} {
     fail "an unmarked skill's argv is missing from the log: $logged"
 }
 puts "PASS a secret-args skill logs its argument count, not its arguments"
+
+# --- a 401/403 stops the run as `refused`, not as a sign-out, and the page's
+# --- words reach both the skill's catch and the run's outcome (a Reddit block
+# --- page was once reported as "log in", and a sign-in did not clear it).
+set fakecdp::FetchReply [json::write object status 403 body [json::write string \
+    {<body class=theme-beta><div><style>.theme-light{--rem:1rem}</style><p>You've been blocked by network security.</p><p>If you think you've been blocked by mistake, file a ticket below.</p></div></body>}]]
+set r [runprobe api-refused {} {}]
+set said "HTTP 403 on /r/x/search.json: You've been blocked by network security. If you think you've been blocked by mistake, file a ticket below."
+if {[dict get $r ok] || [dict get $r code] ne {SERIALISER_TERMINAL refused}} {
+    fail "a 403 should end the run terminal refused: $r"
+}
+if {[dict get $r emitted] ne "refused | serialiser: refused, $said"} {
+    fail "the skill did not catch the page's words: [dict get $r emitted]"
+}
+if {[dict get $r out] ne "serialiser: terminal refused ($said)"} {
+    fail "the run outcome lost the page's words: [dict get $r out]"
+}
+puts "PASS a 401/403 stops the run as refused, carrying the page's words"
+set fakecdp::FetchReply {}
 
 file delete -force $skillDir
 puts "all serialiser-harness confinement cases passed"
