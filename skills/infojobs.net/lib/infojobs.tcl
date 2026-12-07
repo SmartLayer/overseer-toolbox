@@ -156,7 +156,6 @@ proc ij_posting_url {link} {
     return $link
 }
 
-# The offer code in a posting URL.
 proc ij_code_of {url} {
     if {[regexp {of-i([0-9a-f]{20,40})} $url -> code]} { return $code }
     return ""

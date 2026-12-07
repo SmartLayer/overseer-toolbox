@@ -26,7 +26,7 @@ The argument is a JSON object. An unknown key is refused, and so is a call witho
 - `sort`: `date` (newest first) or `relevance`. Omitted, the site's own order applies, which is relevance.
 - `since` (`YYYY-MM-DD`): drops cards published before that date and stops paging after the first page whose last card is older. It sets `sort` to `date` and refuses `relevance`.
 - `province`: one value or a list. A value is the site's province slug or its numeric province id. The slugs are those the site uses in `/ofertas-trabajo/<slug>`: `madrid`, `barcelona`, `valencia-valencia`, `vizcaya-bizkaia`, `alicante-alacant`, `islas-baleares-illes-balears`, `a-coruna` and so on, for every Spanish province. A region outside Spain goes by its id (`343` London, `722` Lisboa).
-- `teleworking`: one value or a list of `onsite`, `remote`, `hybrid`, `unspecified`. These are the site's four work-mode filters (Presencial, Solo teletrabajo, Híbrido, Sin especificar).
+- `teleworking`: one value or a list of `onsite`, `remote`, `hybrid`, `unspecified`. These are the site's work-mode filters (Presencial, Solo teletrabajo, Híbrido, Sin especificar).
 - `start`: the page to begin at, i.e. the `cursor` of an earlier call (default 1).
 - `maxPages` (required): pages to read, about 20 offers each.
 
@@ -70,4 +70,4 @@ Where the site answers with its browser check page ("No podemos identificar tu n
 
 ## What a call costs
 
-Every page is one navigation through the serialiser: about 4-6 s each, and runs are spaced 30 s apart standalone and further under the overseer. A 5-page search takes about half a minute of browsing plus that spacing; a few hundred postings read one by one take hours. A search's cards already carry the full description, so read a posting only for its requirements, Markdown or province.
+Every page is one navigation through the serialiser: about 4-6 s each, plus the serialiser's spacing between runs. A 5-page search takes about half a minute of browsing plus that spacing; a few hundred postings read one by one take hours. A search's cards already carry the full description, so read a posting only for its requirements, Markdown or province.

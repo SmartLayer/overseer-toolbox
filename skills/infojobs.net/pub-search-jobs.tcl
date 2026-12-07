@@ -22,8 +22,8 @@ set ::IJ_TELEWORKING {onsite 1 remote 2 hybrid 3 unspecified 4}
 # Province slug -> the site's province id. The slugs are the site's own
 # semantic links (/ofertas-trabajo/<slug>); the ids are what its province
 # filter sends (provinceIds=<id>). Copied from aggregation.province on
-# https://www.infojobs.net/ofertas-trabajo, 2026-12-07; ids 1-53 are Spain
-# (1 is "Otro País"). The site's echo of the filter is checked on every run,
+# https://www.infojobs.net/ofertas-trabajo, 2026-12-07; ids 2-53 are
+# Spain's provinces, 1 is "Otro País". The site's echo of the filter is checked on every run,
 # so an id here that the site no longer honours faults rather than passing.
 # A foreign region goes by its numeric id.
 set ::IJ_PROVINCES {
