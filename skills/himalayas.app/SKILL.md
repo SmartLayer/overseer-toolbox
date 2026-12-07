@@ -2,7 +2,7 @@
 name: himalayas.app
 description: "Remote jobs on himalayas.app by keyword, seniority, country or date, and a posting's full text when its page answers 403 or a Cloudflare check."
 allowed-tools: Bash, Read
-argument-hint: <keywords or a JSON search, or a himalayas.app/companies/<company>/jobs/<slug> URL>
+argument-hint: <a JSON search with maxPages, or a himalayas.app/companies/<company>/jobs/<slug> URL>
 ---
 
 # Himalayas remote jobs
@@ -16,11 +16,10 @@ None: no login and no config keys.
 ## Search jobs
 
 ```bash
-browser-serialiser himalayas.app/pub-search-jobs "head of ai"
 browser-serialiser himalayas.app/pub-search-jobs '{"keywords":"head of ai","since":"2026-11-30","maxPages":5}'
 ```
 
-The argument is a JSON object, or a bare string meaning `keywords`. An unknown key is refused. Keys:
+The argument is a JSON object. An unknown key is refused. Keys:
 
 - `keywords`: free text.
 - `seniority`, `employment_type`, `company`: one value or a list. Seniority takes `Entry-level`, `Mid-level`, `Senior`, `Manager`, `Director`, `Executive`. Employment type takes `Full Time`, `Part Time`, `Contractor`, `Temporary`, `Intern`, `Volunteer`, `Other`. Company takes company slugs.
@@ -31,7 +30,7 @@ The argument is a JSON object, or a bare string meaning `keywords`. An unknown k
 - `sort`: `relevant` (the site's default), `recent`, `salaryAsc`, `salaryDesc`, `nameAToZ`, `nameZToA`, `jobs`.
 - `since` (`YYYY-MM-DD`): see below.
 - `start`: the page to begin at, i.e. the `cursor` of an earlier call (default 1).
-- `maxPages`: pages to read, 20 jobs each (default 10).
+- `maxPages` (required): pages to read, 20 jobs each.
 
 The site refuses a value it does not take with a 400 that names the parameter (`Invalid seniority`), and the run ends as a fault carrying those words.
 

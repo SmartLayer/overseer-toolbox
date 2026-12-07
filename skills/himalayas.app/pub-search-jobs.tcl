@@ -3,7 +3,6 @@
 # search API (/jobs/api/search), 20 jobs a page.
 #
 # Serialiser path:
-#   browser-serialiser himalayas.app/pub-search-jobs "<keywords>"
 #   browser-serialiser himalayas.app/pub-search-jobs '{"keywords":"head of ai","since":"2026-11-30","maxPages":5}'
 #
 # Direct path (offline parser test against a saved search reply):
@@ -29,16 +28,15 @@ set ::SEARCH_PARAMS {
 set ::SEARCH_LISTS {seniority employment_type company}
 set ::SEARCH_BOOLS {worldwide exclude_worldwide}
 
-# The caller's argument is a JSON object, or a bare string meaning keywords.
+# The caller's argument is a JSON object, and `maxPages` is required: the skill
+# keeps no page count of its own (INVARIANTS.md).
 proc search_args {raw} {
     set raw [string trim $raw]
-    if {$raw eq ""} { error "no search given: pass keywords, or a JSON object" }
-    set a [dict create since "" start 1 maxPages 10]
-    foreach k [dict keys $::SEARCH_PARAMS] { dict set a $k "" }
     if {[string index $raw 0] ne "\{"} {
-        dict set a keywords $raw
-        return [search_check $a]
+        error "pass a JSON object naming the search and maxPages, the number of pages to read"
     }
+    set a [dict create since "" start 1 maxPages ""]
+    foreach k [dict keys $::SEARCH_PARAMS] { dict set a $k "" }
     if {[catch {::json::json2dict $raw} in]} { error "arguments are not JSON: $in" }
     dict for {k v} $in {
         if {![dict exists $a $k]} {
@@ -68,6 +66,9 @@ proc search_check {a} {
             error "since reads the list newest first (sort recent); it cannot be combined with sort '$sort'"
         }
         dict set a sort recent
+    }
+    if {[dict get $a maxPages] eq ""} {
+        error "maxPages is required: say how many pages to read (Himalayas serves 20 jobs a page)"
     }
     foreach k {start maxPages} {
         set v [dict get $a $k]
