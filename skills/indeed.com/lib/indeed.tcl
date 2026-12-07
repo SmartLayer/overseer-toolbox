@@ -93,7 +93,7 @@ proc indeed_wait {js what} {
 }
 
 # The JS prelude both page readers start with: the document's HTTP status and
-# the not-ready states. `READY` is the reader's own test that its model is in.
+# the not-ready states. @READY@ is the reader's own test that its model is in.
 proc indeed_js_state {readyTest} {
     return [string map [list @READY@ $readyTest] {
       const ne=(performance.getEntriesByType('navigation')||[])[0]||{};
@@ -165,8 +165,7 @@ proc indeed_entities {s} {
     return [string map {&nbsp; " " &lt; < &gt; > &quot; \" &apos; ' &#39; ' &ndash; – &mdash; — &hellip; … &rsquo; ’ &lsquo; ‘ &rdquo; ” &ldquo; “ &bull; • &euro; € &pound; £ &amp; &} $out]
 }
 
-# A posting's sanitized description HTML -> Markdown: paragraphs and line
-# breaks, bullets and numbered lists, headings, bold and italic, links.
+# A posting's sanitized description HTML -> Markdown.
 proc indeed_markdown {html} {
     set t $html
     regsub -all {\s+} $t " " t

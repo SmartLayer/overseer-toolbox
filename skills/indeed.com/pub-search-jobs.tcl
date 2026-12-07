@@ -17,12 +17,11 @@ source [file join [file dirname [info script]] lib indeed.tcl]
 
 # Caller-facing values -> Indeed's own query values, as the page's filter
 # model names them: dateposted -> fromage; the remote filter's options -> the
-# taxonomy ids it applies as sc=0kf:attr(<id>); (the same ids on es, uk and www).
+# taxonomy ids it applies as sc=0kf:attr(<id>) (the same ids on es, uk and www).
 set ::SEARCH_POSTED    {day 1 3days 3 week 7 2weeks 14}
 set ::SEARCH_WORKPLACE {remote DSQF7 hybrid PAXZC}
 set ::SEARCH_KEYS      {keywords country location posted since workplace start maxPages}
 
-# The caller's argument is a JSON object.
 proc search_args {raw} {
     set raw [string trim $raw]
     if {[string index $raw 0] ne "\{"} {

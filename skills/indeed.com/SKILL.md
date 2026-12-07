@@ -69,8 +69,8 @@ browser-serialiser indeed.com/pub-parse-job <jk>        # the US site
 
 ## Faults
 
-If Indeed serves its Cloudflare check page ("Just a moment...") and it has not cleared within 30 s, or a page carries no job data, the run ends as a fault naming what the page was: an unopened page is never reported as an empty result.
+If Indeed serves its Cloudflare check page ("Just a moment...") and it has not cleared within the skill's wait, or a page carries no job data, the run ends as a fault naming what the page was: an unopened page is never reported as an empty result.
 
 ## Cost
 
-Each page and each posting is one navigation, paced by the serialiser: about 20 s per run under the overseer, more when other jobs are queued.
+Each page and each posting is one navigation, paced by the serialiser.
