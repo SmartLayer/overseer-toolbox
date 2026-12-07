@@ -27,8 +27,8 @@ set ::IJ_BASE "https://www.infojobs.net"
 
 # What the page in front of us is, as one JSON line: where it landed, its
 # title, whether the data script is present, whether it is the browser check
-# ("No podemos identificar tu navegador"), and the notice a posting that no
-# longer takes applications shows.
+# ("No podemos identificar tu navegador") or the robot question ("¿Eres humano o
+# un robot?"), and the notice a posting that no longer takes applications shows.
 set ::IJ_LOOK {(function(){
   var ss = document.scripts, props = false;
   for (var i = 0; i < ss.length; i++) {
@@ -40,6 +40,8 @@ set ::IJ_LOOK {(function(){
     ready: document.readyState,
     check: b.indexOf('No podemos identificar tu navegador') >= 0
         || b.indexOf('To regain access, please make sure that cookies and JavaScript') >= 0,
+    captcha: !!document.querySelector('#captcha-box, .captcha-box')
+        || b.indexOf('Eres humano o un robot') >= 0,
     notice: gone ? gone[0] : ''});
 })()}
 
@@ -48,10 +50,12 @@ set ::IJ_LOOK {(function(){
 set ::IJ_CHECK_SECS 30
 
 # Navigate and wait until the page is one we can read. Returns a dict:
-#   kind   props | gone | check | other
+#   kind   props | gone | check | captcha | other
 #   url, title, notice
 #   html   the rendered DOM (kind props only)
 # `check` means the browser check page was still up after IJ_CHECK_SECS.
+# `captcha` is the robot question, which waits for a person's click, so it is
+# returned at once rather than waited on.
 proc ij_open {url} {
     nav $url --wait 2
     set term [dict get [state] terminal]
@@ -62,7 +66,7 @@ proc ij_open {url} {
         # reloading into the page it guarded.
         set raw [eval $::IJ_LOOK]
         if {$raw eq ""} {
-            set look [dict create u "" t "" props false ready loading check false notice ""]
+            set look [dict create u "" t "" props false ready loading check false captcha false notice ""]
         } else {
             set look [::json::json2dict $raw]
         }
@@ -71,6 +75,8 @@ proc ij_open {url} {
             set kind props
         } elseif {[string first /offer-no-accesible/ [dict get $look u]] >= 0} {
             set kind gone
+        } elseif {[dict get $look captcha] eq "true"} {
+            set kind captcha
         } elseif {[dict get $look check] eq "true"} {
             set kind check
         }
@@ -92,6 +98,9 @@ proc ij_open {url} {
 proc ij_unread {page} {
     if {[dict get $page kind] eq "check"} {
         return "infojobs.net still showed its browser check page (\"No podemos identificar tu navegador\") after $::IJ_CHECK_SECS s at [dict get $page url]"
+    }
+    if {[dict get $page kind] eq "captcha"} {
+        return "infojobs.net is blocking this address: it asks \"¿Eres humano o un robot?\" after unusual activity and answers every request so until it lifts; stop, do not retry (at [dict get $page url])"
     }
     return "infojobs.net served a page without its data at [dict get $page url] (title '[dict get $page title]')"
 }

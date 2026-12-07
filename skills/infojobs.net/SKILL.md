@@ -66,7 +66,9 @@ A posting that no longer takes applications, and a code the site does not know, 
 
 ## When a page does not open
 
-Where the site answers with its browser check page ("No podemos identificar tu navegador") in place of the page asked for, each action waits 30 s for it to clear. If it does not clear on the first page, the run ends as an `unrecognised` fault naming it, never as an empty list. On a later search page, the rows already read are returned with that error in `stopped_by` and a `cursor`. A later page the site answers with an error, or without its data, is handled the same way. A wall the serialiser stops at (a 403, a login page, a 429 after its backoff) ends the run with no result.
+Where the site answers with its browser check page ("No podemos identificar tu navegador") in place of the page asked for, each action waits for it to clear. If it does not clear on the first page, the run ends as an `unrecognised` fault naming it, never as an empty list. On a later search page, the rows already read are returned with that error in `stopped_by` and a `cursor`. A later page the site answers with an error, or without its data, is handled the same way.
+
+After a run of requests the site can instead ask "¿Eres humano o un robot?" ("we have detected unusual activity"). That page waits for a person's click, and while it is up every request from the same address gets it. It ends the run at once with a fault saying so (still the `unrecognised` shape, as the envelope has no shape for a block); stop rather than retry. Seen 2026-12-07 after 21 posting reads about 20 s apart; still up 10 minutes later. A wall the serialiser stops at (a 403, a login page, a 429 after its backoff) ends the run with no result.
 
 ## What a call costs
 
