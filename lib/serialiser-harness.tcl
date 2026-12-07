@@ -418,6 +418,7 @@ proc serialiser::Verb_nav {url args} {
     # sign-in page included (a login skill is granted its own site's sign-in
     # page, never another site's). The landing, not the requested URL, is what
     # is checked, so a redirect off the site is caught the same as a direct nav.
+    serialiser::CheckAnswered $landing nav
     serialiser::CheckConfined $landing nav
     # --expect-login: a login skill deliberately lands on the sign-in page, whose
     # title/URL would otherwise read as a logged-out wall. Skip classification for
@@ -527,6 +528,7 @@ proc serialiser::Verb_capture {navUrl args} {
     catch {::tray::page [serialiser::LogUrl $landing]}   ;# standalone host only; no ::tray under the overseer
     # Same confinement as nav, and before the harvest: bodies buffered on an
     # off-site landing never reach the skill.
+    serialiser::CheckAnswered $landing capture
     serialiser::CheckConfined $landing capture
     serialiser::ClassifyWall $landing [serialiser::PageTitle]
     return [serialiser::Harvest $match]
@@ -808,6 +810,17 @@ proc serialiser::SiteOf {input} {
         return [join [lrange $labels end-2 end] .]
     }
     return $two
+}
+
+# The browser's own error page (chrome-error://) is where a navigation lands
+# when the site answered with an error status and no page, or did not answer.
+# The browser has gone nowhere, so this is neither off-site nor a wall: the
+# verb raises an ordinary error the skill may catch, and the run carries on
+# with what it has already read.
+proc serialiser::CheckAnswered {url what} {
+    if {![string match chrome-error://* $url]} { return }
+    serialiser::Log $what "no-page at=[serialiser::LogUrl $url]"
+    error "serialiser: $what got no page (the site answered with an error, or not at all)"
 }
 
 # Confinement: when the run carries a granted site, $url (a nav/capture landing

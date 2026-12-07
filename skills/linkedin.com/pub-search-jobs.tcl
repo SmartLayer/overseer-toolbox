@@ -150,7 +150,13 @@ proc run_jobs {a} {
     set more 0
     while {1} {
         if {$pages >= [dict get $a maxPages]} { set more 1; break }
-        nav [jobs_url $a $start] --wait 2
+        # An error in place of a page, as LinkedIn gives at the end of what it
+        # serves for one search, ends the read with the jobs already in hand.
+        if {[catch {nav [jobs_url $a $start] --wait 2} err]} {
+            if {$pages == 0} { error $err }
+            log "start=$start $err"
+            set more 1; break
+        }
         if {[dict get [state] terminal] ne ""} {
             if {$pages == 0} { error "login_wall: terminal state '[dict get [state] terminal]'" }
             set more 1; break
