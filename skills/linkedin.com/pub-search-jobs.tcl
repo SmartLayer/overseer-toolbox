@@ -2,8 +2,7 @@
 # Job search by keyword and place, read signed out.
 #
 # Serialiser path:
-#   browser-serialiser linkedin.com/pub-search-jobs "<keywords>"
-#   browser-serialiser linkedin.com/pub-search-jobs '{"keywords":"chief AI officer","location":"Spain","posted":"month"}'
+#   browser-serialiser linkedin.com/pub-search-jobs '{"keywords":"chief AI officer","location":"Spain","posted":"month","maxPages":5}'
 #
 # Direct path (offline parser test against a saved list page):
 #   tclsh9.0 pub-search-jobs.tcl <list-fragment.html>
@@ -22,15 +21,14 @@ set ::JOBS_LIST_BASE "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPos
 set ::JOBS_POSTED    {day r86400 week r604800 month r2592000}
 set ::JOBS_WORKPLACE {onsite 1 remote 2 hybrid 3}
 
-# The caller's argument is a JSON object, or a bare string meaning keywords.
+# The caller's argument is a JSON object. `maxPages` is required: a page count
+# chosen here would read to the caller as where LinkedIn's list ends.
 proc jobs_args {raw} {
     set raw [string trim $raw]
-    if {$raw eq ""} { error "no search given: pass keywords, or a JSON object" }
-    set a [dict create keywords "" location "" geoId "" posted "" workplace {} start 0 maxPages 10]
     if {[string index $raw 0] ne "\{"} {
-        dict set a keywords $raw
-        return $a
+        error "pass a JSON object naming the search and maxPages, the number of pages to read"
     }
+    set a [dict create keywords "" location "" geoId "" posted "" workplace {} start 0 maxPages ""]
     if {[catch {::json::json2dict $raw} in]} { error "arguments are not JSON: $in" }
     dict for {k v} $in {
         if {![dict exists $a $k]} {
@@ -49,6 +47,9 @@ proc jobs_args {raw} {
     }
     if {![string is integer -strict [dict get $a start]] || [dict get $a start] < 0} {
         error "start must be a non-negative integer"
+    }
+    if {[dict get $a maxPages] eq ""} {
+        error "maxPages is required: say how many pages to read (LinkedIn serves 10 jobs a page)"
     }
     if {![string is integer -strict [dict get $a maxPages]] || [dict get $a maxPages] < 1} {
         error "maxPages must be a positive integer"

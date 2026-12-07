@@ -3,8 +3,7 @@
 # one call.
 #
 # Serialiser path (see SKILL.md):
-#   browser-serialiser linkedin.com/auth-parse-search "<search terms>"
-#   browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA..."]}'
+#   browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA..."],"maxPages":1}'
 #
 # Direct path (offline parser test against a saved page):
 #   tclsh9.0 auth-parse-search.tcl <search-results.html>
@@ -69,19 +68,19 @@ proc search_url {filters page} {
     return "$::LI_SEARCH_BASE?[join $pairs &]"
 }
 
-# Read the caller's argument: a JSON object, or a bare string meaning a keyword
-# search. Returns {filters <dict> page <n> maxPages <n>}.
+# Read the caller's argument, a JSON object. `maxPages` is required: a page
+# count chosen here would read to the caller as where LinkedIn's results end.
+# Returns {filters <dict> page <n> maxPages <n>}.
 proc search_args {raw} {
     set raw [string trim $raw]
-    if {$raw eq ""} { error "no search given: pass search terms, or a JSON object of filters" }
     if {[string index $raw 0] ne "\{"} {
-        return [dict create filters [dict create keywords $raw] page 1 maxPages 1]
+        error "pass a JSON object naming the search and maxPages, the number of pages to read"
     }
     if {[catch {::json::json2dict $raw} a]} { error "arguments are not JSON: $a" }
 
     set filters [dict create]
     set page 1
-    set maxPages 1
+    set maxPages ""
     dict for {k v} $a {
         switch -- $k {
             page     { set page $v }
@@ -98,6 +97,9 @@ proc search_args {raw} {
         }
     }
     if {![dict size $filters]} { error "no search given: the filter set is empty" }
+    if {$maxPages eq ""} {
+        error "maxPages is required: say how many pages to read (LinkedIn serves ten people a page)"
+    }
     foreach {name n} [list page $page maxPages $maxPages] {
         if {![string is integer -strict $n] || $n < 1} { error "$name must be a positive integer" }
     }

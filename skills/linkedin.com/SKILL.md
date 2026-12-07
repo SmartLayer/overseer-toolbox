@@ -42,12 +42,12 @@ Run this when a fetch returns a sign-in title, before assuming the plumbing is b
 Use **people search**, not "all" search. One reference builds the search URL, reads the rendered results, and parses them:
 
 ```bash
-browser-serialiser linkedin.com/auth-parse-search "SEARCH TERMS"
-browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA..."],"network":["F"]}'
-browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA...","ACoAB...","ACoAC..."]}'
+browser-serialiser linkedin.com/auth-parse-search '{"keywords":"SEARCH TERMS","maxPages":1}'
+browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA..."],"network":["F"],"maxPages":1}'
+browser-serialiser linkedin.com/auth-parse-search '{"keywords":"loan","connectionOf":["ACoAA...","ACoAB...","ACoAC..."],"maxPages":1}'
 ```
 
-A bare string is a keyword search. A JSON object combines a keyword with LinkedIn's filters.
+The argument is a JSON object: a keyword, LinkedIn's filters, and `maxPages`, the number of pages to read, which the caller always states.
 
 The third form is the one to reach for when the question is who, among the people these members know, matches a keyword. Name as many members as you like in `connectionOf`. One call covers all their networks, deduplicates the people who appear in more than one, and tags each result with the members it was found through. It costs one search per member named; see "What a call costs" below.
 
@@ -85,7 +85,7 @@ LinkedIn meters people search per account per calendar month, does not report ho
 
 Naming several people in `connectionOf` costs one search each. LinkedIn reads only the **first** id in that filter and discards the rest, so several ids in one query answer for one person while looking like they answered for all: measured 2026-08-14, two first-degree members with disjoint mutual sets of 4 and 5 returned, named together, exactly the first one's 4. Reading them one query each and merging is therefore the only way to cover several networks. Batching people into one call still beats separate calls, since the keyword, the merge and the attribution are shared, and it is not free.
 
-Pagination is `"page"` and `"maxPages"`, default one page, ten results a page. Past its last page LinkedIn serves page one again with no error; a read that meets the repeat stops there, and a call that starts beyond the last page returns page one's people.
+Pagination is `"page"` (default 1) and `"maxPages"` (required), ten results a page. Past its last page LinkedIn serves page one again with no error; a read that meets the repeat stops there, and a call that starts beyond the last page returns page one's people.
 
 ### Search variants for hard-to-find people (vary the quoted terms)
 
@@ -143,11 +143,10 @@ Read postings only through the serialiser. Each is one run, about 30 s apart sta
 ### Search jobs by keyword and location
 
 ```bash
-browser-serialiser linkedin.com/pub-search-jobs "chief AI officer"
 browser-serialiser linkedin.com/pub-search-jobs '{"keywords":"chief AI officer","location":"Spain","posted":"month","maxPages":5}'
 ```
 
-Runs signed out against the guest list the public jobs page pages through, which takes a free-text `location` (a country, a city, or a region such as `European Union`); the signed-in search UI has no location control. Keys: `keywords`, `location`, `geoId` (LinkedIn's numeric place id, in place of `location`), `posted` (`day`, `week` or `month`), `workplace` (a list of `onsite`, `remote`, `hybrid`), `start` (a result offset, the `cursor` of an earlier call) and `maxPages` (default 10, of about 10 jobs each). An unknown key is refused.
+Runs signed out against the guest list the public jobs page pages through, which takes a free-text `location` (a country, a city, or a region such as `European Union`); the signed-in search UI has no location control. Keys: `keywords`, `location`, `geoId` (LinkedIn's numeric place id, in place of `location`), `posted` (`day`, `week` or `month`), `workplace` (a list of `onsite`, `remote`, `hybrid`), `start` (a result offset, the `cursor` of an earlier call) and `maxPages` (required: the number of pages to read, 10 jobs each). An unknown key is refused.
 
 `result` is `{query, pages, count, results}`; each result carries `job_id`, `url`, `title`, `company`, `company_url`, `location`, `posted` (as LinkedIn words it), `posted_date` (`YYYY-MM-DD`) and `flags` (card badges such as "Be an early applicant", "Actively Hiring"). The list states no total, so `count` is the distinct jobs read; `hasMore` (in the envelope beside `result`) is true when reading stopped before the list ran out (`maxPages` spent, or a login wall or rate limit mid-run), and `cursor` is then the offset to resume at. A card carries no salary, work mode or closed marker: read the posting with `pub-parse-job` for the salary and `closed`.
 
@@ -182,7 +181,7 @@ Navigates to `/in/USERNAME/`, dumps the DOM, and reports whether the profile men
 The connection invite page is at a constructable URL. Navigating there with the parser dumps the modal that renders:
 
 ```bash
-browser-serialiser linkedin.com/auth-parse-search "USERNAME"   # or read the modal text via a profile dump
+browser-serialiser linkedin.com/auth-parse-search '{"keywords":"USERNAME","maxPages":1}'   # or read the modal text via a profile dump
 ```
 
 The invite flow itself (step 6) navigates to `https://www.linkedin.com/preload/custom-invite/?vanityName=USERNAME` and inspects the modal before typing. The connectable states are:
