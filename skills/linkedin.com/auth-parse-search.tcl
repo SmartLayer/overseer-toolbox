@@ -35,10 +35,6 @@ set ::LI_SEARCH_FILTERS {
 }
 set ::LI_SEARCH_BASE "https://www.linkedin.com/search/results/people/"
 
-# LinkedIn stops a free account at 100 pages, and answers page 101 with page one
-# rather than an error, so a caller reading past the ceiling re-reads the start.
-set ::LI_SEARCH_PAGE_CEILING 100
-
 # A full page of people search. A page returning fewer is the last one, which is
 # the only end-of-results signal available: the page states no total.
 set ::LI_SEARCH_PAGE_SIZE 10
@@ -105,10 +101,6 @@ proc search_args {raw} {
     foreach {name n} [list page $page maxPages $maxPages] {
         if {![string is integer -strict $n] || $n < 1} { error "$name must be a positive integer" }
     }
-    if {$page + $maxPages - 1 > $::LI_SEARCH_PAGE_CEILING} {
-        error "page $page plus maxPages $maxPages passes LinkedIn's ceiling of\
-            $::LI_SEARCH_PAGE_CEILING pages, past which it serves page one again"
-    }
     return [dict create filters $filters page $page maxPages $maxPages]
 }
 
@@ -131,7 +123,7 @@ proc profile_id_of {raw} {
 # Read one query, following pages up to `maxPages`. Returns
 # {state <s> total <n> pages <n> exhausted <0|1> rows <list of card dicts>}.
 # Stops early on a page that yields nothing new, which is how the end of the
-# result set and the 100-page ceiling both present; `exhausted` records that it
+# result set and LinkedIn's last page both present; `exhausted` records that it
 # stopped for that reason rather than on the caller's page limit, which is the
 # only signal LinkedIn gives that a result set continues (the page states no
 # total).
@@ -164,7 +156,7 @@ proc read_query {filters firstPage maxPages} {
             incr fresh
         }
         # A short page ends the result set; a page repeating what came before
-        # is the 100-page ceiling serving page one again. Either way there is
+        # is LinkedIn, past its last page, serving page one again. Either way there is
         # nothing further to ask for.
         if {[llength [dict get $parsed results]] < $::LI_SEARCH_PAGE_SIZE} {
             set exhausted 1

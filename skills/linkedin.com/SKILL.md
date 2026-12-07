@@ -85,7 +85,7 @@ LinkedIn meters people search per account per calendar month, does not report ho
 
 Naming several people in `connectionOf` costs one search each. LinkedIn reads only the **first** id in that filter and discards the rest, so several ids in one query answer for one person while looking like they answered for all: measured 2026-08-14, two first-degree members with disjoint mutual sets of 4 and 5 returned, named together, exactly the first one's 4. Reading them one query each and merging is therefore the only way to cover several networks. Batching people into one call still beats separate calls, since the keyword, the merge and the attribution are shared, and it is not free.
 
-Pagination is `"page"` and `"maxPages"`, default one page, ten results a page. LinkedIn stops at 100 pages and serves page one again beyond that, so a request crossing the ceiling is refused rather than sent.
+Pagination is `"page"` and `"maxPages"`, default one page, ten results a page. Past its last page LinkedIn serves page one again with no error; a read that meets the repeat stops there, and a call that starts beyond the last page returns page one's people.
 
 ### Search variants for hard-to-find people (vary the quoted terms)
 
