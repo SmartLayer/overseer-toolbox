@@ -59,6 +59,9 @@ proc jobs_args {raw} {
     return $a
 }
 
+# A response holds 10 jobs, LinkedIn's page size. No parameter was found that
+# changes it: count, pageSize, limit, num and numResults each returned the same
+# 10 (tried 2026-12-07).
 proc jobs_url {a start} {
     set pairs {}
     foreach k {keywords location geoId} {
