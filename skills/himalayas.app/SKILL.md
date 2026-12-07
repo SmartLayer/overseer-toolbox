@@ -66,4 +66,4 @@ An open posting returns the same fields as a search result, plus `closed: false`
 
 ## Cost
 
-Each page and each posting is one navigation, paced by the serialiser. Runs are spaced at least 30 s apart standalone. A page of 20 results with descriptions is about 125 KB of output, so redirect a multi-page search to a file and read it with `jq`.
+Each page and each posting is one navigation, paced by the serialiser. A page of 20 results with descriptions is about 125 KB of output, so redirect a multi-page search to a file and read it with `jq`.

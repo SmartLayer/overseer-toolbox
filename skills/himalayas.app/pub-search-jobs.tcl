@@ -149,9 +149,9 @@ proc run_search {a} {
                 && $offset + $limit >= $total)} {
             set stopped end; break
         }
-        # Newest first under `since`: once a page's last row is older, so is
-        # every later page. Page 1 opens with pinned rows out of order, which is
-        # why the last row decides.
+        # Under sort recent a page whose last row is older than `since` ends the
+        # read, though the order is only roughly by date (SKILL.md, Search jobs).
+        # Page 1 opens with rows out of order, so the last row decides.
         if {$since ne "" && [string compare [hl_date [hl_get [lindex $jobs end] pubDate]] $since] < 0} {
             set stopped since; break
         }

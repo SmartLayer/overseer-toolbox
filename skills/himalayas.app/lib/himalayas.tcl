@@ -115,7 +115,6 @@ proc hl_date {secs} {
     return [clock format $secs -gmt 1 -format %Y-%m-%d]
 }
 
-# The company slug and the job slug of a posting address.
 proc hl_slugs {url} {
     if {[regexp {/companies/([^/?#]+)/jobs/([^/?#]+)} $url -> c s]} { return [list $c $s] }
     return {}
@@ -212,7 +211,6 @@ proc hl_tree {html} {
         set tag [string range $html $lt $gt]
         set pos [expr {$gt + 1}]
         if {![regexp {^<\s*(/?)\s*([A-Za-z][A-Za-z0-9]*)([^>]*?)(/?)\s*>?$} $tag -> close name attrs selfclose]} {
-            # A stray "<" that opens no tag is text.
             set top [lindex $stack end]
             lset stack end 2 [linsert [lindex $top 2] end [list #text $tag]]
             continue
