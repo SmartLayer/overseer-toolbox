@@ -526,9 +526,15 @@ proc serialiser::Verb_capture {navUrl args} {
     dict set Run lastNavUrl $landing
     serialiser::Log capture "pace=${paced}ms url=[serialiser::LogUrl $navUrl] landing=[serialiser::LogUrl $landing] match=$match"
     catch {::tray::page [serialiser::LogUrl $landing]}   ;# standalone host only; no ::tray under the overseer
+    # The browser's error page stands in for a site that answered with an error
+    # status and no page. The browser went nowhere, and the responses gathered
+    # carry the status the site gave, so they go back to the skill to read.
+    if {[string match chrome-error://* $landing]} {
+        serialiser::Log capture "no-page at=[serialiser::LogUrl $navUrl]"
+        return [serialiser::Harvest $match]
+    }
     # Same confinement as nav, and before the harvest: bodies buffered on an
     # off-site landing never reach the skill.
-    serialiser::CheckAnswered $landing capture
     serialiser::CheckConfined $landing capture
     serialiser::ClassifyWall $landing [serialiser::PageTitle]
     return [serialiser::Harvest $match]

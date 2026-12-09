@@ -285,7 +285,18 @@ proc serialiser_run {skillArgs} {
     }
     set guest "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/$jobId"
     set view  "https://www.linkedin.com/jobs/view/$jobId/"
-    nav $guest --wait 6
+    # capture rather than nav: the posting's own response carries the status
+    # LinkedIn gave, which goes to the caller with whatever words came with it.
+    set status ""
+    set body ""
+    foreach t [capture $guest --seconds 6 --match "*jobPosting/$jobId*"] {
+        if {[lindex $t 0] eq $guest} { lassign $t -> status body }
+    }
+    if {$status ne "" && $status >= 400} {
+        set said [job_clean $body]
+        emit [envelope_fault "LinkedIn answered HTTP $status for job $jobId[expr {$said ne "" ? ": $said" : ""}]"]
+        return
+    }
     if {[dict get [state] terminal] ne ""} {
         emit [envelope_fault "login_wall: terminal state '[dict get [state] terminal]'. Run linkedin.com/login first."]
         return
