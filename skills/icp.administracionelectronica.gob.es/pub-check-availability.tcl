@@ -33,7 +33,18 @@ proc icp::here {} { return [icp::step location {location.pathname}] }
 
 # Where the page is and what it says, for a fault raised on an unexpected page.
 proc icp::seen {} {
-    return "[icp::here] (\"[icp::step title {document.title}]\": [string range [icp::step text {document.body.innerText.replace(/\s+/g," ").trim()}] 0 300])"
+    return "[icp::here] (\"[icp::step title {document.title}]\": [string range [icp::step text {document.body?document.body.innerText.replace(/\s+/g," ").trim():"no body"}] 0 300])"
+}
+
+# Wait up to $secs seconds for a JS condition on the next page. Every page
+# loads behind the F5 script, which clears in a time that varies, so a fixed
+# pause is sometimes short. Returns 1 when the condition held.
+proc icp::await {cond secs} {
+    for {set i 0} {$i < $secs} {incr i} {
+        if {![catch {eval $cond} v] && $v eq "1"} { return 1 }
+        dwell 1
+    }
+    return 0
 }
 
 # The site reports a field it rejects with alert(); a dialog left open stalls
@@ -137,6 +148,7 @@ proc icp::province_page {province} {
     # The entry page sits behind an F5 check that clears itself within a few
     # seconds of loading (4 s was enough, 2026-12-10).
     nav "$Base/icpplus/index.html" --wait 4
+    icp::await {document.getElementById("form")?1:0} 12
     if {[dict get [state] terminal] ne ""} { error "wall: [dict get [state] terminal]" }
     set prov [icp::choose form $province 1]
     if {$prov eq "missing"} { error "the province selector is missing (select#form) on [icp::seen]" }
@@ -190,10 +202,10 @@ proc icp::run {province procedure nie name nationality office} {
     dwell 1
     icp::trap_alerts
     click "#btnAceptar"
-    dwell 4
+    icp::await {document.getElementById("btnEntrar")?1:0} 12
     if {![string match *acInfo* [icp::here]]} { error "after choosing the procedure the site showed [icp::seen], not its information page" }
     click "#btnEntrar"
-    dwell 4
+    icp::await {document.getElementById("txtIdCitado")||/Proxy2/.test(location.pathname)?1:0} 12
     if {[string match */Proxy2/* [icp::here]]} {
         # Some offices take the applicant's identity from Cl@ve, the
         # state's electronic-identity sign-in, instead of this form.
@@ -224,7 +236,7 @@ proc icp::run {province procedure nie name nationality office} {
     dwell 1
     icp::trap_alerts
     click "#btnEnviar"
-    dwell 4
+    icp::await {/acValidarEntrada/.test(location.pathname)&&document.getElementById("btnEnviar")?1:0} 12
     if {![string match *acValidarEntrada* [icp::here]]} {
         error "the site did not accept the applicant: [icp::alerts] [string range [icp::step text {document.body.innerText}] 0 300]"
     }
@@ -232,7 +244,7 @@ proc icp::run {province procedure nie name nationality office} {
     # "Solicitar Cita". The page after it is the answer.
     icp::trap_alerts
     click "#btnEnviar"
-    dwell 6
+    icp::await {!/acValidarEntrada/.test(location.pathname)&&document.querySelector("#btnSubmit,select,input\[type=radio\]")?1:0} 15
     set page [icp::here]
     set answer [icp::step answer {(function(){
         var main=document.querySelector("#mainWindow, .mf-main--content, main")||document.body;
