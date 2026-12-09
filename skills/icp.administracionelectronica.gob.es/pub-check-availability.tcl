@@ -139,7 +139,7 @@ proc icp::province_page {province} {
     nav "$Base/icpplus/index.html" --wait 4
     if {[dict get [state] terminal] ne ""} { error "wall: [dict get [state] terminal]" }
     set prov [icp::choose form $province 1]
-    if {$prov eq "missing"} { error "the province selector is gone (select#form); the page may still be the F5 check" }
+    if {$prov eq "missing"} { error "the province selector is missing (select#form) on [icp::seen]" }
     if {$prov eq ""} { error "no province matches '$province'" }
     if {[string match ambiguous|* $prov]} { error "'$province' matches several provinces: [string range $prov 10 end]" }
     set provName [icp::step province-name {(function(){var s=document.getElementById("form");return s.options[s.selectedIndex].text.trim()})()}]
