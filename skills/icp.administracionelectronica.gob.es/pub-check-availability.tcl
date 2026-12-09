@@ -33,7 +33,7 @@ proc icp::here {} { return [icp::step location {location.pathname}] }
 
 # Where the page is and what it says, for a fault raised on an unexpected page.
 proc icp::seen {} {
-    return "[icp::here] (\"[icp::step title {document.title}]\": [string range [icp::step text {document.body?document.body.innerText.replace(/\s+/g," ").trim():"no body"}] 0 300])"
+    return "[icp::here] (\"[icp::step title {document.title}]\": [string range [icp::step text {(function(){if(!document.body)return "no body";var t=document.body.innerText.replace(/\s+/g," ").trim();var i=t.indexOf("CITA PREVIA");return i>0?t.slice(i):t})()}] 0 400])"
 }
 
 # Wait up to $secs seconds for a JS condition on the next page. Every page
