@@ -138,7 +138,7 @@ browser-serialiser linkedin.com/pub-parse-job <job-id-or-url>
 
 `<job-id-or-url>` is a numeric job id, a `/jobs/view/<id>` URL, or any URL carrying `currentJobId=<id>`. The script navigates to the guest job-posting fragment (`jobs-guest/jobs/api/jobPosting/<id>`), whose class names are stable and whose description is the full text — so it does not depend on the logged-in SPA's randomised classes and is not truncated by the "… more" fold. Emits a YAML record: `job_id`, `url` (the human `/jobs/view/` link), `title`, `company` (the display name, which any page owner can set to another firm's name), `company_url` (the `/company/<slug>/` page the posting hangs from, which identifies the publisher), `closed: true` when LinkedIn shows "No longer accepting applications", `location`, `posted`, `salary` (the pay range the poster stated, verbatim, e.g. `$300,000.00/yr - $400,000.00/yr`; absent when none is shown), `seniority`, `employment_type`, `job_function`, `industries`, and the full `description` as a literal block scalar. The record is the envelope's `result`, so a caller saving it to `<id>.yaml` reads that key. Falls back to JobPosting JSON-LD (present on a logged-out full job page) and then to the og:/<title> meta tags when the guest fragment is unavailable. When LinkedIn answers the guest fragment with an HTTP status of 400 or above, the run is a fault whose detail reads `LinkedIn answered HTTP <status> for job <id>`. LinkedIn answers a removed posting with HTTP 404 (observed 2026-12-09).
 
-Read postings only through the serialiser. Each is one run, about 30 s apart standalone and a minute under the overseer, so a few hundred take hours. Before a bulk read, look for postings already collected (a corpus or a staging folder) and read only the ids missing.
+Read postings only through the serialiser. Each is one run, and runs on LinkedIn are held apart by the pacing in `${CLAUDE_PLUGIN_ROOT}/skills/linkedin.com/metadata.tcl`, so a few hundred take hours. Before a bulk read, look for postings already collected (a corpus or a staging folder) and read only the ids missing.
 
 ### Search jobs by keyword and location
 
@@ -234,7 +234,7 @@ browser-serialiser linkedin.com/auth-send-invite VANITY_NAME "note" --dry-run
 browser-serialiser linkedin.com/auth-send-message VANITY_NAME "Message text"
 ```
 
-A drafted message to a known connection takes this one call. Under the overseer a queued run waits its turn, about a minute per LinkedIn job, so let the call wait rather than wrapping it in a short timeout. Each extra dry run or thread read costs a turn of its own. Read the thread afterwards only when `status` is `uncertain`.
+A drafted message to a known connection takes this one call. A run waits its turn behind LinkedIn's pacing and any queue, so let the call wait rather than wrapping it in a short timeout. Each extra dry run or thread read costs a turn of its own. Read the thread afterwards only when `status` is `uncertain`.
 
 The person must be a first-degree connection. The skill:
 1. `nav` to the profile page `/in/VANITY_NAME/`, scrapes the compose URL, navigates to it

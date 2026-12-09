@@ -72,4 +72,4 @@ After a run of requests the site can instead ask "¿Eres humano o un robot?" ("w
 
 ## What a call costs
 
-Every page is one navigation through the serialiser: about 4-6 s each, plus the serialiser's spacing between runs. A 5-page search takes about half a minute of browsing plus that spacing; a few hundred postings read one by one take hours. A search's cards already carry the full description, so read a posting only for its requirements, Markdown or province.
+Every page is one navigation through the serialiser, about 4-6 s each. Runs on this site are then held apart by the pacing in `${CLAUDE_PLUGIN_ROOT}/skills/infojobs.net/metadata.tcl`. A 5-page search takes about half a minute of browsing plus that wait; a few hundred postings read one by one take hours. A search's cards already carry the full description, so read a posting only for its requirements, Markdown or province.
