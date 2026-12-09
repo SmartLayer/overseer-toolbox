@@ -394,5 +394,93 @@ if {[dict get $r ok] || [dict get $r code] ne {SERIALISER_TERMINAL logged-out}} 
 puts "PASS a 401 stops the run as logged-out"
 set fakecdp::FetchReply {}
 
+# --- sitePacing: a site's folder declares its pacing in metadata.tcl, read as
+# --- data. The cases stand in a scratch tree; the last one reads every
+# --- metadata.tcl the real tree ships.
+proc write_metadata {root site body} {
+    file mkdir [file join $root skills $site]
+    set ch [open [file join $root skills $site metadata.tcl] w]
+    puts $ch $body
+    close $ch
+}
+set priorRoot $serialiser::Root
+set metaRoot [file join $skillDir metaroot]
+write_metadata $metaRoot paced.example "# dated evidence\n  # an indented comment\npacing {secs 35 jitter 30}"
+file mkdir [file join $metaRoot skills plain.example]
+serialiser::setRoot $metaRoot
+foreach {host want} {
+    paced.example        {site paced.example secs 35 jitter 30}
+    www.Paced.Example    {site paced.example secs 35 jitter 30}
+    plain.example        {}
+    absent.example       {}
+    notpaced.example     {}
+    ../paced.example     {}
+} {
+    set got [serialiser::sitePacing $host]
+    if {$got ne $want} { fail "sitePacing $host -> {$got} (want {$want})" }
+}
+puts "PASS sitePacing reads a site's declared pacing, by folder or by hostname"
+
+foreach {body why} {
+    "pacing {secs 35}"                       "a pacing short of jitter"
+    "pacing {secs fast jitter 30}"           "a pacing that is no number"
+    "pacing {secs -1 jitter 30}"             "a negative pacing"
+    "pacing {secs 35 jitter 30} extra"       "an odd list"
+    "pace {secs 35 jitter 30}"               "an unknown key"
+    "pacing {secs 1 jitter 1} pacing {secs 2 jitter 2}"  "a key given twice"
+} {
+    write_metadata $metaRoot broken.example $body
+    if {![catch {serialiser::sitePacing broken.example} got]} {
+        fail "sitePacing accepted $why: {$got}"
+    }
+}
+puts "PASS sitePacing refuses a metadata file it cannot read in full"
+
+set realRoot [file dirname $here]
+if {![file isdirectory [file join $realRoot skills]]} { set realRoot [file dirname $realRoot] }
+serialiser::setRoot $realRoot
+foreach f [glob -nocomplain -directory [file join $realRoot skills] -type f */metadata.tcl] {
+    set site [file tail [file dirname $f]]
+    if {[catch {serialiser::sitePacing $site} got]} { fail "$site/metadata.tcl: $got" }
+}
+serialiser::setRoot $priorRoot
+puts "PASS every metadata.tcl in the tree parses"
+
+# --- the serialiser's own hold on a paced site, run in a child so sourcing the
+# --- serialiser leaves this interpreter's harness as the cases above set it.
+# --- The stamps go to the scratch directory and the sleeps are recorded, not slept.
+set probe [file join $skillDir hold-probe.tcl]
+set ch [open $probe w]
+puts $ch [string map [list @BIN@ [file join $realRoot bin browser-serialiser] @DIR@ $skillDir] {
+    source {@BIN@}
+    proc lastrun_path {} { return [file join {@DIR@} lastrun] }
+    proc sitehold_path {} { return [file join {@DIR@} sitehold] }
+    proc tray::waiting {args} {}
+    proc tray::sleep {ms} { lappend ::slept $ms }
+    set ::env(BROWSER_SERIALISER_MIN_GAP_SECS) 0
+    set paced {site paced.example secs 40 jitter 20}
+    set other {site other.example secs 40 jitter 20}
+    set out {}
+    lappend out [site_hold_remaining $paced]
+    lock_release [dict create kind file path [file join {@DIR@} lock] pacing $paced]
+    set rem [site_hold_remaining $paced]
+    lappend out [expr {$rem >= 39 && $rem <= 60}]
+    lappend out [site_hold_remaining $other]
+    set ::slept {}
+    enforce_spacing $paced
+    lappend out [expr {[llength $::slept] == 1 && [lindex $::slept 0] >= 39000}]
+    set ::slept {}
+    enforce_spacing {}
+    enforce_spacing $other
+    lappend out [llength $::slept]
+    lock_release [dict create kind file path [file join {@DIR@} lock]]
+    lappend out [expr {[site_hold_remaining $paced] > 0}]
+    puts $out
+}]
+close $ch
+if {[catch {exec [info nameofexecutable] $probe 2>@1} got]} { fail "hold probe died: $got" }
+if {$got ne "0 1 0 1 0 1"} { fail "the serialiser's site hold: got {$got}, want {0 1 0 1 0 1}" }
+puts "PASS a run on a paced site holds that site, and no other, for its pacing"
+
 file delete -force $skillDir
 puts "all serialiser-harness confinement cases passed"

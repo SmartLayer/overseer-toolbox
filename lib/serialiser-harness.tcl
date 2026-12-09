@@ -228,6 +228,82 @@ variable serialiser::BackoffCapMs 60000
 variable serialiser::BackoffMaxTries 4
 
 # ---------------------------------------------------------------------------
+# Site metadata: what a site's own folder declares about the site.
+# ---------------------------------------------------------------------------
+
+# skills/<site>/metadata.tcl states what a host needs to know about a site. The
+# file is read as data and never run; its format and its one key, `pacing`, are
+# set out in COMMAND-SURFACE.md, "Site metadata".
+
+# The pacing $host's site declares: a dict {site <folder> secs N jitter M}, or
+# empty when the site declares none. $host is a skill ref's first component or
+# a URL's hostname. A hostname reaches its folder by dropping leading labels,
+# so www.linkedin.com finds linkedin.com. The file is read at each call, so an
+# edit holds from the next run. Raises on a file that does not parse, so a
+# typing slip cannot pass for a site that declares nothing.
+proc serialiser::sitePacing {host} {
+    set meta [serialiser::SiteMetadata $host]
+    if {![dict exists $meta pacing]} { return {} }
+    return [dict merge [dict create site [dict get $meta site]] [dict get $meta pacing]]
+}
+
+# The metadata of the site $host belongs to, with the folder it came from
+# under `site`; empty when no folder on the way up carries the file.
+proc serialiser::SiteMetadata {host} {
+    variable Root
+    if {$Root eq ""} { error "serialiser: root not set (call serialiser::setRoot)" }
+    if {[regexp {[/\\]} $host]} { return {} }
+    set labels [split [string trim [string tolower $host] .] .]
+    while {[llength $labels] >= 2} {
+        set site [join $labels .]
+        set path [file join $Root skills $site metadata.tcl]
+        if {[file exists $path]} {
+            return [dict merge [serialiser::ReadMetadata $path] [dict create site $site]]
+        }
+        set labels [lrange $labels 1 end]
+    }
+    return {}
+}
+
+# Parse one metadata file into a dict of its keys, refusing whatever it does
+# not recognise.
+proc serialiser::ReadMetadata {path} {
+    set ch [open $path r]
+    fconfigure $ch -encoding utf-8
+    set text [read $ch]
+    close $ch
+    set data ""
+    foreach line [split $text \n] {
+        if {[string match "#*" [string trimleft $line]]} continue
+        append data $line \n
+    }
+    if {![string is list $data] || [llength $data] % 2} {
+        error "serialiser: $path is not a list of key and value pairs"
+    }
+    set meta {}
+    foreach {key value} $data {
+        if {[dict exists $meta $key]} { error "serialiser: $path gives $key twice" }
+        switch -- $key {
+            pacing {
+                if {![string is list $value] || [llength $value] != 4
+                        || [lsort [dict keys $value]] ne {jitter secs}} {
+                    error "serialiser: $path: pacing takes {secs N jitter M}, got {$value}"
+                }
+                foreach k {secs jitter} {
+                    set n [dict get $value $k]
+                    if {![string is integer -strict $n] || $n < 0} {
+                        error "serialiser: $path: pacing $k is not a whole number of seconds: $n"
+                    }
+                }
+                dict set meta pacing [dict create secs [dict get $value secs] jitter [dict get $value jitter]]
+            }
+            default { error "serialiser: $path: unknown key $key" }
+        }
+    }
+    return $meta
+}
+
+# ---------------------------------------------------------------------------
 # Run: build the safe interp, source the skill, call its entry proc.
 # ---------------------------------------------------------------------------
 

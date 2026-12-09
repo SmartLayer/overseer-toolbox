@@ -54,6 +54,7 @@ set ::Root [file dirname $::ScriptDir]   ;# toolbox root: holds bin/, lib/, and 
 package require cdp
 source [file join $::Root lib serialiser-harness.tcl]
 source [file join $::Root lib serialiser-tray.tcl]
+serialiser::setRoot $::Root
 
 # ---------------------------------------------------------------------------
 # Config: UA + accept-lang from the [browser] section of config.ini, so the
@@ -164,7 +165,7 @@ proc browser_is_snap {binary} {
 
 # The last-run timestamp file, beside the lock. Holds the unix-seconds time the
 # previous run released the browser, so the next acquirer can enforce a minimum gap
-# between successive runs (see enforce_min_gap). In /tmp with the lock: a reboot
+# between successive runs (see enforce_spacing). In /tmp with the lock: a reboot
 # resets both together, which is fine (spacing is an anti-ban courtesy, not state
 # that must survive).
 proc lastrun_path {} { return /tmp/chromium.lastrun }
@@ -183,38 +184,115 @@ proc min_gap_secs {} {
     return 30
 }
 
-# Sleep just long enough that this run starts at least min_gap_secs after the previous
-# run released, then return. Called while holding the lock, so the sleep also keeps the
-# NEXT waiter blocked, which is what throttles the combined rate of several concurrent
-# sessions: they all serialise through this one lock, so a gap held here paces the lot.
-# Sleeps only the remainder (nothing when the last run is already old enough), reads the
-# stamp best-effort, and never sleeps more than one full gap even under clock skew.
-proc enforce_min_gap {} {
+# Seconds still owed to min_gap_secs since the previous run released, 0 when the
+# last run is old enough. Reads the stamp best-effort, and never answers more than
+# one full gap even under clock skew.
+proc flat_gap_remaining {} {
     set minGap [min_gap_secs]
-    if {$minGap <= 0} return
+    if {$minGap <= 0} { return 0 }
     set last ""
     catch {
         set f [open [lastrun_path] r]
         set last [string trim [read $f]]
         close $f
     }
-    if {![string is integer -strict $last]} return
+    if {![string is integer -strict $last]} { return 0 }
     set elapsed [expr {[clock seconds] - $last}]
     if {$elapsed < 0} { set elapsed 0 }
-    if {$elapsed >= $minGap} return
-    set wait [expr {$minGap - $elapsed}]
-    serialiser::Log gap "waited=${wait}s min=${minGap}s"
+    return [expr {$elapsed >= $minGap ? 0 : $minGap - $elapsed}]
+}
+
+# The per-site stamp file, beside the lock and the last-run stamp: one line per
+# site whose folder declares a pacing, `site<TAB>unix-seconds`, the time that
+# site may be launched again.
+proc sitehold_path {} { return /tmp/chromium.sitehold }
+
+# The per-site stamps as a dict site -> free-again time. Best-effort: a missing
+# or unreadable file is no holds.
+proc site_holds_read {} {
+    set holds {}
+    if {[catch {open [sitehold_path] r} f]} { return $holds }
+    catch {
+        foreach line [split [read $f] \n] {
+            lassign [split $line \t] site free
+            if {$site ne "" && [string is integer -strict $free]} { dict set holds $site $free }
+        }
+    }
+    close $f
+    return $holds
+}
+
+# Seconds until $pacing's site may be launched again, 0 when it is free or
+# $pacing is empty (the site declares none). Never more than the pacing's own
+# longest wait, even under clock skew.
+proc site_hold_remaining {pacing} {
+    if {![dict exists $pacing site]} { return 0 }
+    set holds [site_holds_read]
+    set site [dict get $pacing site]
+    if {![dict exists $holds $site]} { return 0 }
+    set rem [expr {[dict get $holds $site] - [clock seconds]}]
+    set longest [expr {[dict get $pacing secs] + [dict get $pacing jitter]}]
+    return [expr {$rem <= 0 ? 0 : min($rem, $longest)}]
+}
+
+# Hold $pacing's site from now for its secs plus a random draw up to its jitter,
+# so runs on one site come at an irregular cadence. Called under the lock;
+# stamps that have run out are dropped in the same write.
+proc site_hold_stamp {pacing} {
+    if {![dict exists $pacing site]} return
+    set now [clock seconds]
+    set holds {}
+    dict for {site free} [site_holds_read] {
+        if {$free > $now} { dict set holds $site $free }
+    }
+    dict set holds [dict get $pacing site] \
+        [expr {$now + [dict get $pacing secs] + int(rand() * ([dict get $pacing jitter] + 1))}]
+    catch {
+        set f [open [sitehold_path] w]
+        dict for {site free} $holds { puts $f "$site\t$free" }
+        close $f
+    }
+}
+
+# The pacing the site of $host declares in its folder's metadata.tcl (see
+# serialiser::sitePacing), empty when it declares none. A metadata file that
+# does not parse ends the run here, before the lock is taken.
+proc declared_pacing {host} {
+    if {$host eq ""} { return {} }
+    if {[catch {serialiser::sitePacing $host} pacing]} { die 65 $pacing }
+    return $pacing
+}
+
+# The hostname of $url, "" when it has none to parse.
+proc url_host {url} {
+    set host ""
+    regexp {^[a-z][a-z0-9+.-]*://([^/:]+)} $url -> host
+    return $host
+}
+
+# Sleep until this run may start: at least min_gap_secs after the previous run
+# released, and not before the hold on $pacing's site runs out. Called while holding
+# the lock, so the sleep also keeps the NEXT waiter blocked, which is what throttles
+# the combined rate of several concurrent sessions: they all serialise through this
+# one lock, so a gap held here paces the lot.
+proc enforce_spacing {{pacing {}}} {
+    set flat [flat_gap_remaining]
+    set site [site_hold_remaining $pacing]
+    set wait [expr {max($flat, $site)}]
+    if {$wait <= 0} return
+    serialiser::Log gap "waited=${wait}s flat=${flat}s site=${site}s"
     tray::waiting "pacing gap (${wait}s)"
     tray::sleep [expr {$wait * 1000}]
 }
 
 # Acquire the single-browser lock so two serialiser runs never drive the shared
-# profile at once, AND pace successive runs by min_gap_secs. The lock is a plain
+# profile at once, AND pace successive runs. The lock is a plain
 # advisory lockfile at /tmp/chromium.lock, claimed by an atomic exclusive-create and
 # stamped with the holder's PID; any co-launcher using the same path and protocol
-# interlocks with us. Once won, we enforce the inter-run gap before returning, so the
-# spacing is serialised through the same lock. Returns a token dict consumed by
-# lock_release (which stamps the release time for the next acquirer's gap).
+# interlocks with us. Once won, we enforce the inter-run gap and the hold on
+# $pacing's site before returning, so the spacing is serialised through the same
+# lock. Returns a token dict consumed by lock_release (which stamps the release
+# time and the site's next hold for the next acquirer).
 #
 # Why this shape, and not the alternatives (read before changing it, so the next
 # reader does not relitigate a decision already made on the evidence):
@@ -240,7 +318,7 @@ proc enforce_min_gap {} {
 #     between create and PID-stamp leaves an empty lockfile a waiter may sweep; the
 #     window is negligible against the 250ms poll, and the overseer is the real
 #     guard where it matters.)
-proc lock_acquire {waitSecs} {
+proc lock_acquire {waitSecs {pacing {}}} {
     set lockPath /tmp/chromium.lock
     set deadline [expr {[clock milliseconds] + $waitSecs * 1000}]
     while 1 {
@@ -249,8 +327,8 @@ proc lock_acquire {waitSecs} {
         if {![catch {open $lockPath {WRONLY CREAT EXCL}} fh]} {
             puts -nonewline $fh [pid]
             close $fh
-            enforce_min_gap
-            return [dict create kind file path $lockPath]
+            enforce_spacing $pacing
+            return [dict create kind file path $lockPath pacing $pacing]
         }
         # The lockfile exists. While it sits there every exclusive-create fails, so
         # no live holder can slip in beneath us between this check and the sweep:
@@ -279,9 +357,9 @@ proc lock_holder_dead {lockPath} {
     return 0
 }
 
-# Release the browser lock acquired by lock_acquire. Stamps the release time (while
-# still holding the lock, so the next acquirer reads a fresh value and cannot race in
-# between) before deleting the lockfile.
+# Release the browser lock acquired by lock_acquire. Stamps the release time and
+# the hold on the token's site (while still holding the lock, so the next acquirer
+# reads fresh values and cannot race in between) before deleting the lockfile.
 proc lock_release {token} {
     if {$token eq ""} return
     catch {
@@ -289,6 +367,7 @@ proc lock_release {token} {
         puts -nonewline $f [clock seconds]
         close $f
     }
+    if {[dict exists $token pacing]} { site_hold_stamp [dict get $token pacing] }
     switch -- [dict get $token kind] {
         file { catch {file delete -- [dict get $token path]} }
     }
@@ -430,14 +509,13 @@ proc run_dump {url timeoutSecs} {
     set cfg [render_browser_config]
     # The dump's overseer door needs the URL's host as its gate key; a URL
     # with no parseable host has no door and runs standalone under the lock.
-    set host ""
-    regexp {^[a-z][a-z0-9+.-]*://([^/:]+)} $url -> host
+    set host [url_host $url]
     set handover [expr {$host ne "" ? [list dump_handover $url $timeoutSecs $host] : ""}]
     return [render_session $timeoutSecs $cfg [list apply {{url timeoutSecs cdp} {
         render_navigate $cdp $url $timeoutSecs
         set html [$cdp evaluate {document.documentElement.outerHTML}]
         puts [serialiser::FoldSurrogates $html]
-    }} $url $timeoutSecs] [serialiser::LogUrl $url] $handover]
+    }} $url $timeoutSecs] [serialiser::LogUrl $url] $handover $host]
 }
 
 # --pdf: launch, navigate, Page.printToPDF, decode the base64 and write it to
@@ -456,7 +534,7 @@ proc run_pdf {outfile url timeoutSecs} {
         set f [open $outfile wb]
         puts -nonewline $f $bytes
         close $f
-    }} $url $timeoutSecs $outfile] [serialiser::LogUrl $url]]
+    }} $url $timeoutSecs $outfile] [serialiser::LogUrl $url] "" [url_host $url]]
 }
 
 # Shared body for the render modes: take the lock, launch Chromium on the real
@@ -464,10 +542,12 @@ proc run_pdf {outfile url timeoutSecs} {
 # appended), and tear the browser down on every exit path. Returns a process
 # exit code. Mirrors run_standalone's lock/launch/teardown and error mapping;
 # the only difference is it drives the browser directly instead of through the
-# safe-interp harness.
-proc render_session {timeoutSecs cfg body {trayLabel ""} {handover ""}} {
+# safe-interp harness. $host is the rendered URL's hostname, whose site's
+# declared pacing the session keeps.
+proc render_session {timeoutSecs cfg body {trayLabel ""} {handover ""} {host ""}} {
     set ua [dict get $cfg ua]
     set lang [dict get $cfg lang]
+    set pacing [declared_pacing $host]
 
     set loc [browser_locate]
     set binary [dict get $loc binary]
@@ -481,7 +561,7 @@ proc render_session {timeoutSecs cfg body {trayLabel ""} {handover ""}} {
     tray::init
     tray::waiting "queued for browser"
     if {[catch {
-        set L [lock_acquire_yielding 600 $handover]
+        set L [lock_acquire_yielding 600 $handover $pacing]
         if {[dict get $L done]} {
             # An overseer that came up mid-queue ran the job; its reply is the
             # run's stdout, the same bytes the body would have printed.
@@ -656,7 +736,6 @@ proc serialiser_delegate {skillRef skillArgs} {
     if {![overseer_up]} { return [dict create delegated 0] }
     set port [overseer_port]
     set argsJson [args_to_json $skillArgs]
-    serialiser::setRoot $::Root
     if {[catch {serialiser::resolveSkill $skillRef} skillPath]} { die 64 $skillPath }
     set libDir [file join $::Root skills lib]
     set body "{\"skillRef\":[json::write string $skillRef],\"skillPath\":[json::write string $skillPath],\"libDir\":[json::write string $libDir],\"argsJson\":[json::write string $argsJson],\"clientId\":[json::write string [pid]]}"
@@ -716,7 +795,9 @@ proc serialiser_delegate {skillRef skillArgs} {
 # standalone run_dump. When the overseer IS up it owns the outcome: a fault is fatal
 # (we do NOT relaunch our own Chromium and contend for the shared profile). POST
 # /browser/dump is non-streaming - one JSON reply {dom,fault} - so a plain
-# http::geturl serves; $host is the gate key (the URL's site). The timeout allows for
+# http::geturl serves; $host is the gate key (the URL's site), and libDir hands over
+# the harness, so the overseer can ask it for the pacing that site's folder
+# declares, as with a skill. The timeout allows for
 # the slot ceiling plus the render budget plus launch and reply overhead. The browser
 # pool holds one slot, so a caller queues behind every other job for the same site, and
 # a sweep submitting scores of them puts the last caller an hour back. The ceiling is
@@ -725,7 +806,8 @@ proc dump_delegate {url timeoutSecs host} {
     if {![overseer_up]} { return [dict create delegated 0] }
     package require http
     set port [overseer_port]
-    set body "{\"url\":[json::write string $url],\"host\":[json::write string $host],\"timeoutMs\":[expr {$timeoutSecs * 1000}]}"
+    set libDir [file join $::Root skills lib]
+    set body "{\"url\":[json::write string $url],\"host\":[json::write string $host],\"libDir\":[json::write string $libDir],\"timeoutMs\":[expr {$timeoutSecs * 1000}]}"
     set bodyBytes [encoding convertto utf-8 $body]
     set tmo [expr {3600000 + $timeoutSecs * 1000 + 10000}]
     if {[catch {http::geturl "http://127.0.0.1:$port/browser/dump" \
@@ -757,14 +839,16 @@ proc dump_delegate {url timeoutSecs host} {
 # run proceeds. Empty $handover (a job the overseer has no door for, e.g.
 # --pdf) skips the re-probe: the held lockfile is what makes that safe, since
 # the overseer parks its grants on it for the run's whole span.
+# $pacing is the run's site pacing, held and stamped under the lock; a job
+# handed over stamps none, the overseer pacing the run it takes.
 # Returns {done 1 out <text>} on handover, else {done 0 token <lock token>}.
-proc lock_acquire_yielding {waitSecs handover} {
+proc lock_acquire_yielding {waitSecs handover {pacing {}}} {
     while 1 {
-        set token [lock_acquire $waitSecs]
+        set token [lock_acquire $waitSecs $pacing]
         if {$handover eq "" || ![overseer_up]} {
             return [dict create done 0 token $token]
         }
-        lock_release $token
+        lock_release [dict remove $token pacing]
         set h [{*}$handover]
         if {[dict get $h handled]} {
             return [dict create done 1 out [dict get $h out]]
@@ -799,9 +883,9 @@ proc args_to_json {skillArgs} {
 # ---------------------------------------------------------------------------
 
 proc run_standalone {skillRef skillArgs} {
-    serialiser::setRoot $::Root
     serialiser::setLogDir [log_dir]
     set skillPath [serialiser::resolveSkill $skillRef]
+    set pacing [declared_pacing [lindex [file split $skillRef] 0]]
 
     set ua [config_get browser user_agent]
     if {$ua eq ""} {
@@ -829,7 +913,7 @@ proc run_standalone {skillRef skillArgs} {
     tray::init
     tray::waiting "queued for browser"
     if {[catch {
-        set L [lock_acquire_yielding 600 [list skill_handover $skillRef $skillArgs]]
+        set L [lock_acquire_yielding 600 [list skill_handover $skillRef $skillArgs] $pacing]
         if {[dict get $L done]} {
             # An overseer that came up mid-queue ran the skill; its reply is
             # the run's output.
@@ -993,8 +1077,7 @@ proc main {} {
             # profile, so route the dump through it rather than launching a competing
             # Chromium; fall through to standalone when it is absent. The gate key is
             # the URL's host (the overseer paces per rate-sensitive site).
-            set host ""
-            regexp {^[a-z][a-z0-9+.-]*://([^/:]+)} $url -> host
+            set host [url_host $url]
             if {$host ne ""} {
                 set d [dump_delegate $url $secs $host]
                 if {[dict get $d delegated]} {

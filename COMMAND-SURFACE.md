@@ -185,6 +185,27 @@ the verb surface. It needs Tcl/Tk 9 and a display; the harness's sh trampoline
 header picks `tclsh9.0` where installed, and on a Tcl 8.6-only or headless
 machine no icon or notification appears and nothing else changes.
 
+## Site metadata
+
+A site's folder states what a host has to know about the website in
+`skills/<site>/metadata.tcl`. The file is data: comment lines aside, it is a list
+of key and value pairs, which the harness reads and never runs. It has one key:
+
+    pacing {secs 35 jitter 30}
+
+`pacing` is the wait a host keeps after a run on the site before it launches
+there again: `secs` seconds plus a random draw of up to `jitter` more, so the
+cadence is irregular. A site without the file, or without the key, is spaced by
+the host's own default. An entry is added on an observed problem, and the
+file's comments carry the dated evidence.
+
+A host reads it through the harness, as `serialiser::sitePacing <host>` after
+`serialiser::setRoot`. `<host>` is a skill ref's first component or a URL's
+hostname, which reaches its folder by dropping leading labels. The answer is
+`{site <folder> secs N jitter M}`, or empty where the site declares none; a
+file that does not parse raises. The file is read at each call. It is the only
+home of a site's pacing: a host holds its default and no site's entry.
+
 ## Cross-run spacing (standalone)
 
 The `/tmp/chromium.lock` gives mutual exclusion (one browser on the profile at a
@@ -196,7 +217,15 @@ just the remainder needed to reach `BROWSER_SERIALISER_MIN_GAP_SECS` (default 30
 disables) before returning. The wait is held under the lock, so it paces the combined
 rate of several concurrent sessions: they all serialise through the one lock, so a gap
 held there throttles the lot. It is paid only when the previous run was recent, so an
-interactive fetch after a long idle waits nothing. This is the standalone counterpart
+interactive fetch after a long idle waits nothing.
+
+A site whose folder declares a pacing (Site metadata, above) is held for longer.
+`lock_release` stamps that site in `/tmp/chromium.sitehold` for its `secs` plus a
+random draw up to its `jitter`, and the next run on the site waits out whichever
+ends later, the gap or the hold. A `--dump` or `--pdf` of a URL on the site keeps
+the same hold. Other sites are not held by it.
+
+The gap is the standalone counterpart
 of the overseer's cross-job rate budget, for the path outside the overseer's view;
 under the overseer `browser-serialiser` delegates and takes neither this lock nor this gap.
 It is a spacing floor, not a volume cap: it stretches a rapid campaign into a paced
