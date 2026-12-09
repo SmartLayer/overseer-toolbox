@@ -528,10 +528,17 @@ proc serialiser::Verb_capture {navUrl args} {
     catch {::tray::page [serialiser::LogUrl $landing]}   ;# standalone host only; no ::tray under the overseer
     # The browser's error page stands in for a site that answered with an error
     # status and no page. The browser went nowhere, and the responses gathered
-    # carry the status the site gave, so they go back to the skill to read.
+    # carry the status the site gave, so they go back to the skill to read. The
+    # body read back for the navigated URL is the browser's own error page, not
+    # the site's, so it goes back empty.
     if {[string match chrome-error://* $landing]} {
         serialiser::Log capture "no-page at=[serialiser::LogUrl $navUrl]"
-        return [serialiser::Harvest $match]
+        set out {}
+        foreach t [serialiser::Harvest $match] {
+            if {[lindex $t 0] eq $navUrl} { lset t 2 "" }
+            lappend out $t
+        }
+        return $out
     }
     # Same confinement as nav, and before the harvest: bodies buffered on an
     # off-site landing never reach the skill.
