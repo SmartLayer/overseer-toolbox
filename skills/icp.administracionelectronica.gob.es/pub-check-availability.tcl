@@ -31,6 +31,11 @@ proc icp::step {label jsExpr} {
 
 proc icp::here {} { return [icp::step location {location.pathname}] }
 
+# Where the page is and what it says, for a fault raised on an unexpected page.
+proc icp::seen {} {
+    return "[icp::here] (\"[icp::step title {document.title}]\": [string range [icp::step text {document.body.innerText.replace(/\s+/g," ").trim()}] 0 300])"
+}
+
 # The site reports a field it rejects with alert(); a dialog left open stalls
 # the page, so alerts are kept in a list the skill reads instead.
 proc icp::trap_alerts {} {
@@ -60,23 +65,75 @@ proc icp::choose {id want {exactText 0}} {
 }
 
 proc serialiser_run {skillArgs} {
-    lassign $skillArgs province procedure nie name nationality
-    if {[llength $skillArgs] != 5 || "" in [list $province $procedure $nie $name $nationality]} {
-        emit [envelope_fault "usage: icp.administracionelectronica.gob.es/pub-check-availability <province> <procedure> <nie> <full name> <nationality>"]
+    lassign $skillArgs province procedure nie name nationality office
+    if {$office eq ""} { set office any }
+    if {[llength $skillArgs] ni {5 6} || "" in [list $province $procedure $nie $name $nationality]} {
+        emit [envelope_fault "usage: icp.administracionelectronica.gob.es/pub-check-availability <province> <procedure> <nie> <full name> <nationality> ?any|each|<office>?"]
         return
     }
-    if {[catch {icp::run $province $procedure $nie $name $nationality} res]} {
-        emit [envelope_fault $res]
+    if {[catch {
+        if {$office ne "each"} {
+            set res [icp::result [icp::run $province $procedure $nie $name $nationality $office]]
+        } else {
+            set res [icp::each $province $procedure $nie $name $nationality]
+        }
+    } err]} {
+        emit [envelope_fault $err]
         return
     }
     emit [envelope_ok [dict create result $res]]
 }
 
-proc icp::run {province procedure nie name nationality} {
-    variable Base
-    veto "*acGrabarCita*"
-    veto "*acVerificarCita*"
+# One check per office the province lists, "Cualquier oficina" aside. The
+# result's status is the best any office gave: offered, then other, then none.
+proc icp::each {province procedure nie name nationality} {
+    set offices [icp::offices $province]
+    set rows {}
+    set rank {none 0 other 1 offered 2}
+    set best none
+    foreach {code label} $offices {
+        if {[catch {icp::run $province $procedure $nie $name $nationality $code} r]} {
+            if {![regexp {^(not_offered|clave_required):} $r -> why]} { error "$label: $r" }
+            lappend rows [json::write object status [json::write string $why] office [json::write string $label]]
+            continue
+        }
+        if {[dict get $rank [dict get $r status]] > [dict get $rank $best]} { set best [dict get $r status] }
+        lappend rows [icp::result $r]
+    }
+    return [json::write object \
+        status [json::write string $best] \
+        offices [json::write array {*}$rows]]
+}
 
+# The province's offices as code/label pairs, read from its procedure page.
+proc icp::offices {province} {
+    icp::province_page $province
+    set list [icp::step offices {(function(){
+        var s=document.getElementById("sede"); if(!s) return "";
+        return [].slice.call(s.options).filter(function(o){return o.value!=="99"&&o.value!==""})
+            .map(function(o){return o.value+"\t"+o.text.replace(/\s+/g," ").trim()}).join("\n");
+    })()}]
+    if {$list eq ""} { error "the province page lists no offices (select#sede)" }
+    set pairs {}
+    foreach line [split $list \n] { lappend pairs {*}[split $line \t] }
+    return $pairs
+}
+
+proc icp::result {r} {
+    return [json::write object \
+        status [json::write string [dict get $r status]] \
+        province [json::write string [dict get $r province]] \
+        procedure [json::write object code [json::write string [dict get $r procCode]] name [json::write string [dict get $r procName]]] \
+        office [json::write string [dict get $r office]] \
+        page [json::write string [dict get $r page]] \
+        answer [dict get $r answer] \
+        html [expr {[dict get $r status] eq "none" ? "null" : [json::write string [dict get $r html]]}]]
+}
+
+# The entry page, then the chosen province's procedure page. Returns the
+# province's name as the site lists it.
+proc icp::province_page {province} {
+    variable Base
     # The entry page sits behind an F5 check that clears itself within a few
     # seconds of loading (4 s was enough, 2026-12-10).
     nav "$Base/icpplus/index.html" --wait 4
@@ -89,9 +146,27 @@ proc icp::run {province procedure nie name nationality} {
     dwell 1
     click "#btnAceptar"
     dwell 4
+    return $provName
+}
 
-    # Any office: the selector's "Cualquier oficina".
-    icp::step office {(function(){var s=document.getElementById("sede");if(s)s.value="99";return 1})()}
+# One check: province, procedure, office ("any" for the site's "Cualquier
+# oficina", else an office code or name fragment), applicant, Solicitar Cita.
+proc icp::run {province procedure nie name nationality office} {
+    veto "*acGrabarCita*"
+    veto "*acVerificarCita*"
+    set provName [icp::province_page $province]
+    if {$office eq "any"} { set office 99 }
+    set before [icp::step office-now {(function(){var s=document.getElementById("sede");return s?s.value:""})()}]
+    if {$before ne $office} {
+        # Choosing an office reloads the page with that office's procedures
+        # (the site's cargaTramites), which arrive some seconds later.
+        set off [icp::choose sede $office]
+        if {$off eq "missing"} { error "the office selector is gone (select#sede)" }
+        if {$off eq ""} { error "no office in $provName matches '$office'" }
+        if {[string match ambiguous|* $off]} { error "'$office' matches several offices in $provName: [string range $off 10 end]" }
+        dwell 4
+    }
+    set offName [icp::step office-name {(function(){var s=document.getElementById("sede");return s.options[s.selectedIndex].text.trim()})()}]
     set procJs [string map [list @W@ [icp::js $procedure]] {(function(){
         var norm=function(t){return t.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().trim()};
         var w=norm(@W@), hits=[];
@@ -109,17 +184,22 @@ proc icp::run {province procedure nie name nationality} {
         return hits[0][1].value+"|"+hits[0][1].text.trim();
     })()}]
     set proc [icp::step procedure $procJs]
-    if {$proc eq ""} { error "no procedure in $provName matches '$procedure'" }
+    if {$proc eq ""} { error "not_offered: no procedure at $offName matches '$procedure'" }
     if {[string match ambiguous|* $proc]} { error "'$procedure' matches several procedures in $provName: [string range $proc 10 end]" }
     lassign [split $proc |] procCode procName
     dwell 1
     icp::trap_alerts
     click "#btnAceptar"
     dwell 4
-    if {![string match *acInfo* [icp::here]]} { error "after choosing the procedure the site showed [icp::here], not its information page" }
+    if {![string match *acInfo* [icp::here]]} { error "after choosing the procedure the site showed [icp::seen], not its information page" }
     click "#btnEntrar"
     dwell 4
-    if {![string match *acEntrada* [icp::here]]} { error "Entrar led to [icp::here], not the applicant form" }
+    if {[string match */Proxy2/* [icp::here]]} {
+        # Some offices take the applicant's identity from Cl@ve, the
+        # state's electronic-identity sign-in, instead of this form.
+        error "clave_required: $offName asks for a Cl@ve sign-in instead of the applicant form"
+    }
+    if {![string match *acEntrada* [icp::here]]} { error "Entrar led to [icp::seen], not the applicant form" }
 
     # The form's fields differ by procedure: some add a year of birth or
     # other documents. Fill the three this skill takes, and stop on any other
@@ -180,11 +260,6 @@ proc icp::run {province procedure nie name nationality} {
     } else {
         set status other
     }
-    return [json::write object \
-        status [json::write string $status] \
-        province [json::write string $provName] \
-        procedure [json::write object code [json::write string $procCode] name [json::write string $procName]] \
-        page [json::write string $page] \
-        answer $answer \
-        html [expr {$none ? "null" : [json::write string [dump]]}]]
+    return [dict create status $status province $provName procCode $procCode procName $procName \
+        office $offName page $page answer $answer html [expr {$none ? "" : [dump]}]]
 }
