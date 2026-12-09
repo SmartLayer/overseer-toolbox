@@ -710,6 +710,7 @@ proc serialiser::Verb_dwell {seconds} {
 # the only output channel besides emit. Returns "".
 proc serialiser::Verb_log {message} {
     variable Run
+    set message [serialiser::FoldSurrogates $message]
     dict lappend Run log $message
     puts stderr "  \[skill\] $message"
     return ""
@@ -727,6 +728,7 @@ proc serialiser::ChildPuts {args} {
     }
     lassign $args ch str
     if {$ch ne "stderr"} { error "can not find channel named \"$ch\"" }
+    set str [serialiser::FoldSurrogates $str]
     if {$nonewline} { puts -nonewline stderr $str } else { puts stderr $str }
 }
 
