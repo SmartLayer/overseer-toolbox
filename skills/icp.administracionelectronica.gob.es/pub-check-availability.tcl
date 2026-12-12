@@ -147,6 +147,14 @@ proc icp::province_page {province} {
     variable Base
     # The entry page sits behind an F5 check that clears itself within a few
     # seconds of loading (4 s was enough, 2026-12-10).
+    #
+    # A check succeeds with high probability, not always. The server sends its
+    # certificate without the intermediate, so each fresh browser downloads
+    # that intermediate itself, and now and then Chrome refuses the download
+    # (AIA fetch error -301). The page then fails as untrusted
+    # (ERR_CERT_AUTHORITY_INVALID) and nav raises "got no page": 4 runs in 20
+    # on 2026-12-11/12, cause not found. Such a run says nothing about whether
+    # an appointment is on offer; the next run usually succeeds.
     nav "$Base/icpplus/index.html" --wait 4
     icp::await {document.getElementById("form")?1:0} 12
     if {[dict get [state] terminal] ne ""} { error "wall: [dict get [state] terminal]" }
