@@ -47,6 +47,12 @@ proc icp::await {cond secs} {
     return 0
 }
 
+# Click a control the step needs; a page without it ends the run with the
+# page's own words, rather than a later step guessing what went wrong.
+proc icp::press {sel label} {
+    if {[click $sel] ne "1"} { error "$label: no $sel on [icp::seen]" }
+}
+
 # The site reports a field it rejects with alert(); a dialog left open stalls
 # the page, so alerts are kept in a list the skill reads instead.
 proc icp::trap_alerts {} {
@@ -164,7 +170,7 @@ proc icp::province_page {province} {
     if {[string match ambiguous|* $prov]} { error "'$province' matches several provinces: [string range $prov 10 end]" }
     set provName [icp::step province-name {(function(){var s=document.getElementById("form");return s.options[s.selectedIndex].text.trim()})()}]
     dwell 1
-    click "#btnAceptar"
+    icp::press "#btnAceptar" Aceptar
     dwell 4
     return $provName
 }
@@ -209,10 +215,10 @@ proc icp::run {province procedure nie name nationality office} {
     lassign [split $proc |] procCode procName
     dwell 1
     icp::trap_alerts
-    click "#btnAceptar"
+    icp::press "#btnAceptar" Aceptar
     icp::await {document.getElementById("btnEntrar")?1:0} 12
     if {![string match *acInfo* [icp::here]]} { error "after choosing the procedure the site showed [icp::seen], not its information page" }
-    click "#btnEntrar"
+    icp::press "#btnEntrar" Entrar
     icp::await {document.getElementById("txtIdCitado")||/Proxy2/.test(location.pathname)?1:0} 12
     if {[string match */Proxy2/* [icp::here]]} {
         # Some offices take the applicant's identity from Cl@ve, the
@@ -243,15 +249,18 @@ proc icp::run {province procedure nie name nationality office} {
     }
     dwell 1
     icp::trap_alerts
-    click "#btnEnviar"
+    icp::press "#btnEnviar" "the applicant form's Aceptar"
     icp::await {/acValidarEntrada/.test(location.pathname)&&document.getElementById("btnEnviar")?1:0} 12
     if {![string match *acValidarEntrada* [icp::here]]} {
         error "the site did not accept the applicant: [icp::alerts] [string range [icp::step text {document.body.innerText}] 0 300]"
     }
 
-    # "Solicitar Cita". The page after it is the answer.
+    # "Solicitar Cita". The page after it is the answer. Its button has been
+    # seen missing from this page once (La Línea, 2026-12-12 02:24 CET, an
+    # hour after a run had stopped mid-booking); the fault keeps the page's
+    # words so the reason can be read.
     icp::trap_alerts
-    click "#btnEnviar"
+    icp::press "#btnEnviar" "Solicitar Cita"
     icp::await {!/acValidarEntrada/.test(location.pathname)&&document.querySelector("#btnSubmit,select,input\[type=radio\]")?1:0} 15
     set page [icp::here]
     set answer [icp::step answer {(function(){
